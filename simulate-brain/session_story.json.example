@@ -1,0 +1,11 @@
+{
+  "sessions": {
+    "session_id": "memory-architecture-design-20260509",
+    "story": "我们在设计一个模拟大脑的多 Agent 架构——讨论了记忆的 append vs overwrite 机制、海马体的 SWRs 离线巩固时序、以及 session_id 的语义化和故事集检索入口。最终建立了 labile-update-lock 三阶段记录状态",
+    "characters": ["记忆更新机制", "海马体离线巩固", "session 语义化", "故事摘要检索"],
+    "emotion": "设计探索",
+    "status": "active",
+    "created": "2026-05-09T20:00:00Z",
+    "updated": "2026-05-09T20:30:00Z"
+  }
+}

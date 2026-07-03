@@ -1,0 +1,17 @@
+{
+  "core_self": {
+    "focus": ""
+  },
+  "entropy": {
+    "current_mode": "divergent",
+    "collision_fsm_state": "cold",
+    "convergent_streak": 0
+  },
+  "working_memory": {
+    "stm": [],
+    "prev_lateral_edges": [],
+    "activation_history": []
+  },
+  "user_preferences": {},
+  "tick": 3
+}

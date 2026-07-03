@@ -1,0 +1,50 @@
+{
+  "current_phase": "WAITING_FOR_1A_BRIDGE",
+  "workspace": {
+    "input": {
+      "user_query": "Hello",
+      "context": "",
+      "code_context": ""
+    },
+    "state": {
+      "core_self": {
+        "focus": ""
+      },
+      "entropy": {
+        "current_mode": "divergent",
+        "collision_fsm_state": "cold",
+        "convergent_streak": 0
+      },
+      "working_memory": {
+        "stm": [],
+        "prev_lateral_edges": [],
+        "activation_history": []
+      },
+      "user_preferences": {},
+      "tick": 3,
+      "prev_lateral_edges": [],
+      "activation_history": []
+    },
+    "meta": {},
+    "signals": {
+      "tick_type": "active",
+      "inspiration_mode": false,
+      "gate_discard_stats": null,
+      "fragmentation_override": null
+    },
+    "spotlight": {
+      "raw": [
+        "注意力焦点特征 1"
+      ]
+    },
+    "drift": {},
+    "ltm": {},
+    "evidence": {},
+    "think": {},
+    "lateral": {},
+    "causal": {},
+    "critic": {},
+    "arbitration": {},
+    "grounding": {}
+  }
+}

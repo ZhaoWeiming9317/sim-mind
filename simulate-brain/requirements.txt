@@ -1,0 +1,17 @@
+# simulate-brain v8 Python 依赖
+# 安装方式：pip install -r requirements.txt
+
+# 语义嵌入服务 (monitoring/embedding_service.py 依赖)
+# 使用 BAAI/bge-small-zh-v1.5 中英双语模型
+sentence-transformers>=2.2.0
+
+# 模型下载：从 modelscope 镜像下载模型文件 (内网环境 huggingface.co 被阻断时必需)
+# 模型将下载到 monitoring/models/BAAI/bge-small-zh-v1.5/
+modelscope>=1.0.0
+
+# 可选: OpenAI embedding 备选后端
+openai>=1.0.0
+
+# 因果推断 (causal_module.py 高级验证依赖)
+pandas>=1.3.0
+dowhy>=0.9.1
