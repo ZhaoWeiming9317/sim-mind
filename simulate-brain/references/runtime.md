@@ -15,7 +15,7 @@ The runtime has two deliberately separate modes:
 - `minimal`: bounded `route -> draft -> review(optional) -> persist`; experimental control only.
 - `adaptive-isolated`: typed Workspace, Registry-projected role calls, collision, causal topology, arbitration, and constellation retrieval; target architecture under implementation.
 
-The adaptive hard limit defaults to 24 model calls. Skip uses one isolated Gate call. A normal active RESPONSE uses 20, including Grounder and Memory Encoder; DMN and the single bounded Critic re-entry consume only their conditional allowance.
+The adaptive hard limit defaults to 24 model calls. Skip uses one isolated Gate call. A normal active RESPONSE uses 21, including Grounder, Memory Encoder, and the Reporter (the last voice before the answer leaves the system); DMN and the single bounded Critic re-entry consume only their conditional allowance.
 
 Every adaptive role executes in a fresh stateless model call. The orchestrator cannot analyze content and agents cannot read undeclared Workspace paths. After a RESPONSE, Grounder decomposes the answer and selects support pointers; deterministic code only checks pointer existence and omission relationships. Failed checks become next-tick Challenger input.
 

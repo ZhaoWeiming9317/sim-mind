@@ -26,15 +26,15 @@ class AdaptiveEngineTests(unittest.TestCase):
                 state = submit_host_result(store, state["run_id"], job["job_id"], generated.data)
             self.assertEqual(state["status"], "completed")
             self.assertEqual(state["result"]["verdict"], "RESPONSE")
-            self.assertEqual(len(seen_jobs), 20)
+            self.assertEqual(len(seen_jobs), 21)
             self.assertEqual(len(seen_jobs), len(set(seen_jobs)))
             self.assertEqual(len(store.list_sleep_inputs("host-session")), 1)
 
     def test_complete_isolated_tick_produces_collision_spawn(self) -> None:
-        result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=20)
+        result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=21)
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.verdict, "RESPONSE")
-        self.assertEqual(result.model_calls, 20)
+        self.assertEqual(result.model_calls, 21)
         self.assertEqual(result.workspace["signals"]["collision_intensity"], 2)
         self.assertEqual(result.workspace["state"]["entropy"]["current_mode"], "divergent")
         self.assertTrue(any(
@@ -53,6 +53,9 @@ class AdaptiveEngineTests(unittest.TestCase):
         self.assertTrue(result.workspace["grounding"]["audit"]["assertions"][0]["status"] == "verified")
         self.assertEqual(result.workspace["grounding"]["audit"]["unverified"][0]["type"], "grounding_omission")
         self.assertEqual(result.workspace["memory"]["ltm_candidate"]["source_session"], "default")
+        self.assertIsNotNone(result.report)
+        self.assertIn("# ", result.report)
+        self.assertEqual(result.workspace["report"]["final"], result.report)
 
     def test_constellation_probe_reaches_generator_workspace(self) -> None:
         constellation = MemoryConstellation(
@@ -60,7 +63,7 @@ class AdaptiveEngineTests(unittest.TestCase):
             [MemoryEdge("seed", "spark", "REM_dream", 0.8, "selective pressure")],
         )
         result = AdaptiveEngine(FakeProvider(), constellation).run(
-            "分析隔离架构", memory_seed_ids=["seed"], max_model_calls=20
+            "分析隔离架构", memory_seed_ids=["seed"], max_model_calls=21
         )
         probe = result.workspace["ltm"]["topological"][0]
         self.assertEqual(probe["memory_id"], "spark")
@@ -112,7 +115,7 @@ class AdaptiveEngineTests(unittest.TestCase):
 
         result = AdaptiveEngine(PeripheralFake()).run(
             "converged frame", lifecycle=LifecycleState("convergent", "active", 1),
-            max_model_calls=21,
+            max_model_calls=22,
         )
         self.assertEqual(result.status, "completed")
         self.assertIsNotNone(result.workspace["think"]["dmn_injection"])
@@ -148,7 +151,7 @@ class AdaptiveEngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = BrainStore(Path(directory) / "brain.db")
             result = AdaptiveEngine(FakeProvider(), store=store).run(
-                "lateral tick", "session-l", max_model_calls=20
+                "lateral tick", "session-l", max_model_calls=21
             )
             state = store.load_adaptive_session("session-l")
             self.assertEqual(state["working_memory"]["prev_lateral_edges"][0]["target"], "pattern_detector")
@@ -169,10 +172,10 @@ class AdaptiveEngineTests(unittest.TestCase):
                 return result
 
         provider = ReentryFake()
-        result = AdaptiveEngine(provider).run("force critic reentry", max_model_calls=23)
+        result = AdaptiveEngine(provider).run("force critic reentry", max_model_calls=24)
         self.assertEqual(result.status, "completed")
         self.assertEqual(provider.critic_calls, 2)
-        self.assertEqual(result.model_calls, 23)
+        self.assertEqual(result.model_calls, 24)
         self.assertTrue(result.workspace["think"]["re_entry_signal"]["completed"])
         reentry_edges = [edge for edge in result.cognitive_topology if edge["edge_type"] == "reentry"]
         self.assertEqual({edge["target"] for edge in reentry_edges}, {"generator", "challenger"})

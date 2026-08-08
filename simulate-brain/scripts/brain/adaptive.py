@@ -25,6 +25,7 @@ from .lifecycle import LifecycleState, advance_lifecycle
 from .lateral import reactivation_targets, select_signals
 from .providers import ModelProvider
 from .reentry import critic_reentry_decision, reentry_inputs
+from .reporting import format_report
 from .store import BrainStore
 from .topology import CognitiveEdge, CognitiveTopology, MemoryConstellation
 from .workspace import Workspace
@@ -38,6 +39,7 @@ class AdaptiveResult:
     workspace: dict[str, Any]
     cognitive_topology: list[dict[str, Any]]
     model_calls: int
+    report: str | None = None
     usage: dict[str, int] = field(default_factory=lambda: {
         "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
     })
@@ -128,7 +130,7 @@ class AdaptiveEngine:
                     self.store.save_adaptive_session(session_id, updated)
                 return AdaptiveResult(
                     "completed", "RESPONSE", gate.get("short_answer", ""), workspace.snapshot(),
-                    topology.export(), calls, usage,
+                    topology.export(), calls,
                 )
 
             spend(dispatcher.execute("attention_gate", contract("attention_gate"), workspace, tick=tick))
@@ -400,6 +402,7 @@ class AdaptiveEngine:
             verdict = workspace.read("arbitration.verdict")
             winner = workspace.read("arbitration.W_t", {})
             final = winner.get("summary") if verdict == "RESPONSE" else None
+            report_text: str | None = None
             if verdict == "RESPONSE":
                 catalog = build_support_catalog(workspace)
                 workspace.write("grounding.support_catalog", catalog)
@@ -420,6 +423,11 @@ class AdaptiveEngine:
                     workspace.read("memory.encoding", {}),
                 )
                 workspace.write("memory.story_entry", story)
+                spend(dispatcher.execute("reporter", contract("reporter"), workspace, tick=tick))
+                report_text = format_report(
+                    workspace.read("report.raw", {}), grounding_audit, verdict,
+                )
+                workspace.write("report.final", report_text)
             else:
                 workspace.write("grounding.support_catalog", [])
                 workspace.write("grounding.raw", {"assertions": [], "omission_candidates": []})
@@ -429,6 +437,7 @@ class AdaptiveEngine:
                 workspace.write("memory.encoding", None)
                 workspace.write("memory.ltm_candidate", None)
                 workspace.write("memory.story_entry", None)
+                workspace.write("report.final", None)
             if self.store:
                 entropy_doc = workspace.read("state.entropy")
                 if verdict == "RESPONSE":
@@ -461,12 +470,13 @@ class AdaptiveEngine:
                 workspace.write("state.grounding_unverified", updated["working_memory"].get("grounding_unverified", []))
                 workspace.write("state.ltm_candidates", updated["working_memory"].get("ltm_candidates", []))
             return AdaptiveResult(
-                "completed", verdict, final, workspace.snapshot(), topology.export(), calls, usage,
+                "completed", verdict, final, workspace.snapshot(), topology.export(), calls,
+                report_text,
             )
         except PendingModelJob:
             raise
         except Exception as exc:
             return AdaptiveResult(
-                "failed", None, None, workspace.snapshot(), topology.export(), calls, usage,
-                f"{type(exc).__name__}: {exc}",
+                "failed", None, None, workspace.snapshot(), topology.export(), calls,
+                error=f"{type(exc).__name__}: {exc}",
             )

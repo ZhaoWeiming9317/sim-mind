@@ -203,6 +203,28 @@ class FakeProvider:
                     "source_refs": list(dict.fromkeys(refs)),
                 } if winner.get("summary") else None,
             }
+        elif kind == "reporter":
+            winner = workspace.get("arbitration", {}).get("W_t", {})
+            audit = workspace.get("grounding", {}).get("audit", {})
+            evidence = workspace.get("evidence", {}).get("selected", [])
+            challenges = workspace.get("think", {}).get("challenges", [])
+            caveats = [
+                f"[{challenge.get('severity', '')}] {challenge.get('attack', '')}"
+                for challenge in challenges[:2]
+            ]
+            data = {"report": {
+                "title": winner.get("title", ""),
+                "summary": winner.get("summary", ""),
+                "sections": [{
+                    "heading": "核心发现",
+                    "content": winner.get("basis", ""),
+                }],
+                "caveats": caveats,
+                "evidence_notes": [
+                    f"{item.get('source', '')}: {item.get('finding', '')}"
+                    for item in evidence[:3]
+                ],
+            }}
         elif kind == "review":
             draft = payload["draft"]
             data = {

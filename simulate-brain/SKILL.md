@@ -20,7 +20,7 @@ Use the deterministic runner instead of manually role-playing agents in one shar
 4. In `minimal` mode, add `--review always` for high-stakes checking or `--review never` when latency matters more than critique. Pass `--max-model-calls 1` to enforce its single-call budget.
    The adaptive default hard limit is 24 calls, enough for Pre-Tick Gate, one DMN pass, one bounded Critic re-entry, and post-response Grounding; override it explicitly for experiments.
 5. Use `--input -` for stdin or `--input-file <path>` to avoid shell quoting problems.
-6. Read the final answer from `output.final`; use `--json` for the complete run record.
+6. Read the final answer from `output.final`; the Reporter role assembles `output.report` — a human-readable markdown report (plain-language conclusion, evidence notes, and surviving caveats) emitted before the answer leaves the system. Use `--json` for the complete run record.
 
 ## Inspect state
 

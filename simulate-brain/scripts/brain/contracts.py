@@ -319,6 +319,28 @@ CONTRACTS: dict[str, CapabilityContract] = {
         }, ["encoding", "ltm_candidate"]),
         output_map={"encoding": "memory.encoding", "ltm_candidate": "memory.ltm_candidate"},
     ),
+    "reporter": CapabilityContract(
+        prompt=(
+            "You are Reporter, the final output role. Convert the accepted conclusion (arbitration.W_t), its "
+            "grounded assertions (grounding.audit), supporting evidence, and the surviving high-severity "
+            "challenges into one human-readable report for a general reader: restate the conclusion in plain "
+            "language, explain the key findings and their evidence, and state the limits honestly. You are the "
+            "last voice before the answer leaves the system. Do not add new claims, do not re-litigate the "
+            "verdict, and never cite material outside the supplied workspace."
+        ),
+        schema=_object({
+            "report": _object({
+                "title": {"type": "string"},
+                "summary": {"type": "string"},
+                "sections": {"type": "array", "minItems": 1, "maxItems": 5, "items": _object({
+                    "heading": {"type": "string"}, "content": {"type": "string"},
+                }, ["heading", "content"])},
+                "caveats": STRING_ARRAY,
+                "evidence_notes": STRING_ARRAY,
+            }, ["title", "summary", "sections", "caveats", "evidence_notes"]),
+        }, ["report"]),
+        output_map={"report": "report.raw"},
+    ),
     "generator_collision": CapabilityContract(
         prompt=(
             "You are Generator in Collision Round. Inspect each Challenger attack. Concede with a specific "

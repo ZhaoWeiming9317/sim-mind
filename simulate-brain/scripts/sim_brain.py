@@ -135,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
             _print(result.to_dict())
         elif result.final:
             print(result.final)
+            if result.report:
+                print(f"\n--- 人类可读报告 ---\n\n{result.report}", end="")
             print(f"\n[adaptive-isolated] verdict={result.verdict} calls={result.model_calls}", file=sys.stderr)
         else:
             print(result.error or f"tick ended with {result.verdict}", file=sys.stderr)

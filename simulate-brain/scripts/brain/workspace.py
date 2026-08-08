@@ -8,7 +8,7 @@ from typing import Any, Iterable
 NAMESPACES = (
     "input", "state", "meta", "signals", "spotlight", "drift", "ltm",
     "evidence", "think", "lateral", "causal", "critic", "arbitration", "grounding",
-    "memory",
+    "memory", "report",
 )
 
 

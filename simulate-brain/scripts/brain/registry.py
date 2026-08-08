@@ -113,6 +113,12 @@ CAPABILITIES: dict[str, Capability] = {
          "evidence.selected", "grounding.audit", "think.collision_log", "state.entropy"),
         ("memory.encoding", "memory.ltm_candidate"), "verdict=RESPONSE",
     ),
+    "reporter": Capability(
+        "reporter", "post_response", Pool.CHAIN,
+        ("input.user_query", "arbitration.W_t", "arbitration.GVU_Fitness_Score",
+         "evidence.selected", "grounding.audit", "think.candidates", "think.challenges"),
+        ("report.raw",), "verdict=RESPONSE",
+    ),
 }
 
 
