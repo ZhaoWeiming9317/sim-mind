@@ -1,0 +1,4 @@
+interface:
+  display_name: "Simulate Brain"
+  short_description: "Run isolated adaptive cognition with persistent memory"
+  default_prompt: "Use $simulate-brain to solve this task with isolated roles, adaptive routing, and auditable memory."

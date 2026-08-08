@@ -1,0 +1,44 @@
+---
+name: simulate-brain
+description: Run an adaptive, auditable reasoning workflow that routes simple tasks directly and uses optional evidence retrieval and review for complex tasks. Use when a task benefits from deliberate analysis, adversarial checking, persistent session memory, or comparison with the simulate-brain prototype.
+---
+
+# Simulate Brain
+
+Use the deterministic runner instead of manually role-playing agents in one shared context. `adaptive-isolated` is the new architecture; `minimal` remains only a comparison control.
+
+## Run a task
+
+1. Execute:
+
+   ```bash
+   python3 scripts/sim_brain.py run --session <session> --input '<task>'
+   ```
+
+2. The default mode is `adaptive-isolated`; use `--mode minimal` only as the single-agent comparison control.
+3. Use `--provider fake` only for local smoke tests. The default `openai` provider requires `OPENAI_API_KEY` and the `openai` Python package.
+4. In `minimal` mode, add `--review always` for high-stakes checking or `--review never` when latency matters more than critique. Pass `--max-model-calls 1` to enforce its single-call budget.
+   The adaptive default hard limit is 24 calls, enough for Pre-Tick Gate, one DMN pass, one bounded Critic re-entry, and post-response Grounding; override it explicitly for experiments.
+5. Use `--input -` for stdin or `--input-file <path>` to avoid shell quoting problems.
+6. Read the final answer from `output.final`; use `--json` for the complete run record.
+
+## Inspect state
+
+Run `inspect --run-id <id>` for one minimal trace, `list --session <session>` for recent minimal runs, or `session --session <session>` for adaptive cross-tick state. Runtime state lives in `.sim_mem/brain.db` unless `--db` overrides it.
+
+Inspect the persistent memory graph with `constellation inspect`. Import an offline-produced graph with `constellation import --input-file <graph.json>`; add `--replace` only for an intentional full replacement. Adaptive ticks read this graph but never write it. Use repeatable `--memory-seed-id <id>` to reproduce a specific topological probe; otherwise lexical seeding is automatic.
+
+Inspect pending offline consolidation inputs with `sleep-inputs [--session <session>]`. A RESPONSE atomically publishes a versioned bundle containing STM, self-contained story, optional grounded LTM candidate, competition history, collision debris, activation history, and grounding audit. THINK_MORE and skip publish nothing. Treat this outbox as the new sleep-cycle input authority.
+
+## Preserve execution boundaries
+
+- Let Python own routing, state transitions, pointer checks, budgets, storage, and retries; it must not make semantic judgments.
+- Let isolated role calls own semantic work through allowlisted Workspace projections.
+- Preserve Generator, Challenger, Pattern Detector, Critic, Arbitrator, Retriever, DMN, Causal Validator, and Grounder boundaries.
+- Treat Retriever and Pattern Detector output as Level 1 signal plus `response|null`; selected-out roles must not leak placeholder content into downstream phases.
+- Keep collision, lateral passes, bounded re-entry, dual topology, and next-tick grounding feedback observable.
+- Let Memory Encoder create story and optional LTM candidates; let Python validate grounding refs and publish the sleep outbox, never LTM graph mutations.
+- Never edit or import from `../simulate-brain-proto`; it is the comparison baseline.
+
+For schemas, state transitions, and extension points, read [references/runtime.md](references/runtime.md).
+Before changing orchestration or agent boundaries, read [references/capability-map.md](references/capability-map.md). Its cognitive-isolation and topology invariants are mandatory.

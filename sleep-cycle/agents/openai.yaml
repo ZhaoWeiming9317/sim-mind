@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sleep Cycle"
+  short_description: "Consolidate memory through NREM and isolated REM"
+  default_prompt: "Use $sleep-cycle to consolidate pending memories, form judged dream associations, and maintain the persistent constellation."
