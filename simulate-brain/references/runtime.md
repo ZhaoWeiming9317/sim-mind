@@ -53,7 +53,9 @@ The adaptive runtime reads the latest sleep-cycle fragmentation report. `severel
 
 ## Model contract
 
-Providers implement `generate(system, payload) -> GenerationResult`. The result contains structured data and normalized input/output/total token usage.
+The default host-neutral protocol persists a run and exposes exactly one pending model job at a time. Each job contains `system`, allowlisted `payload`, and required JSON `schema`. Execute it in a fresh AI context and submit the JSON result; deterministic replay resumes from the beginning, consumes completed jobs in sequence, and stops at the next pending job. This preserves cognitive isolation without importing a vendor SDK. The main orchestrator may dispatch and submit but must not semantically answer a role's job.
+
+In-process adapters used by tests implement `generate(system, payload, schema) -> GenerationResult`. Results contain structured data and optional normalized token usage.
 
 Draft output:
 

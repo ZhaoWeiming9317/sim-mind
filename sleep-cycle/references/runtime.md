@@ -20,8 +20,8 @@ NREM must not generate semantic associations.
 ## REM
 
 1. Mechanically prioritize elimination-replay pairs, cross-community pairs, and topologically unconnected remote endpoints.
-2. Give a bounded probe set to an isolated Dreamer; hypotheses cannot add or alter endpoint IDs.
-3. Give hypotheses plus an endpoint catalog to a fresh isolated Judge with no Dreamer transcript or episodic context.
+2. Expose a bounded probe set as one host-neutral Dreamer job; run it in a fresh AI context. Hypotheses cannot add or alter endpoint IDs.
+3. Submit its JSON and expose a Judge job; run that in another fresh context with hypotheses plus an endpoint catalog, but no Dreamer transcript or episodic context.
 4. Accept only score `+3`; stabilize accepted associations as `REM_dream` (`0.08`) or `collision_dream` (`0.10`) edges.
 5. Commit accepted dream edges in the same transaction as NREM and outbox consumption. Any schema, endpoint, or budget failure leaves the entire batch pending.
 

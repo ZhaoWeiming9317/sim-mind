@@ -15,7 +15,7 @@ Execute:
 python3 scripts/sleep_cycle.py run --json
 ```
 
-Use `--session <id>` to limit one session, `--limit <n>` to bound work, and `--dry-run` to inspect the full patch without committing or consuming inputs. REM uses the OpenAI provider by default only when probes exist; use `--provider fake` for deterministic local tests. Override `--db` only when the simulate-brain database is elsewhere.
+Use `--session <id>` to limit one session, `--limit <n>` to bound work, and `--dry-run` to inspect the full patch without committing or consuming inputs. The default host protocol needs no model SDK or API key. If REM returns `status=waiting`, execute the job in a fresh isolated AI context, submit its schema-valid JSON with `submit --run-id <run> --job-id <job> --result-file <json>`, and repeat. Keep Dreamer and Judge in separate contexts; the main agent must not merge them. Use `--provider fake` only for deterministic smoke tests. Override `--db` only when the simulate-brain database is elsewhere.
 
 Inspect the graph and queue with:
 

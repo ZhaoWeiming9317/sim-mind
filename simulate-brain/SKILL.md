@@ -16,7 +16,7 @@ Use the deterministic runner instead of manually role-playing agents in one shar
    ```
 
 2. The default mode is `adaptive-isolated`; use `--mode minimal` only as the single-agent comparison control.
-3. Use `--provider fake` only for local smoke tests. The default `openai` provider requires `OPENAI_API_KEY` and the `openai` Python package.
+3. The default `host` provider has no model SDK or API-key dependency. When the command returns `status=waiting`, run `job.system` plus `job.payload` in a fresh isolated AI context, require JSON matching `job.schema`, then submit it with `submit --run-id <run> --job-id <job> --result-file <json>`. Repeat with the returned job until completion. Never let the main agent synthesize a role response; if the host cannot create isolated contexts, use `--provider fake` only as a smoke test.
 4. In `minimal` mode, add `--review always` for high-stakes checking or `--review never` when latency matters more than critique. Pass `--max-model-calls 1` to enforce its single-call budget.
    The adaptive default hard limit is 24 calls, enough for Pre-Tick Gate, one DMN pass, one bounded Critic re-entry, and post-response Grounding; override it explicitly for experiments.
 5. Use `--input -` for stdin or `--input-file <path>` to avoid shell quoting problems.

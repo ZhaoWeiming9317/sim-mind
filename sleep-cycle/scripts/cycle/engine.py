@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import sys
 import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from agent_host import PendingModelJob
 
 from .models import SleepResult
 from .nrem import build_nrem_patch
@@ -55,6 +60,8 @@ class SleepCycleEngine:
                 stats = self.store.commit(patch, run_id, result.to_dict())
                 result.edges_pruned = stats["pruned"]
             return result
+        except PendingModelJob:
+            raise
         except Exception as exc:
             return SleepResult(
                 status="failed", run_id=run_id, input_count=0, candidate_count=0,

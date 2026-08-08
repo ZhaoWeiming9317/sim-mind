@@ -10,6 +10,7 @@ from pathlib import Path
 from cycle import FakeProvider, SleepCycleEngine, SleepStore
 from cycle.providers import GenerationResult
 from cycle.community import detect_communities
+from cycle.host import start_host_run, submit_host_result
 
 
 def payload(session: str, tick: int, summary: str | None, replay: float = 0.8) -> dict:
@@ -135,6 +136,23 @@ class SleepCycleTests(unittest.TestCase):
         self.assertNotIn("episodic_context", provider.payloads[1])
         self.assertNotIn("probes", provider.payloads[1])
         self.assertIn("endpoint_catalog", provider.payloads[1])
+
+    def test_host_protocol_completes_rem_without_model_sdk(self) -> None:
+        for tick, summary in enumerate((
+            "typed agent boundary", "adversarial collision pressure", "immune memory selection",
+        ), 1):
+            self.enqueue(payload("host", tick, summary))
+        executor = FakeProvider()
+        state = start_host_run(self.store)
+        jobs = []
+        while state["status"] == "waiting":
+            job = state["job"]
+            jobs.append(job["kind"])
+            response = executor.generate(job["system"], job["payload"], job["schema"])
+            state = submit_host_result(self.store, state["run_id"], job["job_id"], response.data)
+        self.assertEqual(state["status"], "completed")
+        self.assertEqual(jobs, ["rem_dream", "rem_judge"])
+        self.assertEqual(state["result"]["rem_edges"], 1)
 
     def test_judge_rejection_keeps_nrem_but_writes_no_dream_edge(self) -> None:
         class RejectingProvider(FakeProvider):

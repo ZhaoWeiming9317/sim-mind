@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import sys
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from agent_host import PendingModelJob
 
 from .collision import merge_collision
 from .causal import apply_fusion, has_causal_signal, validate_graph
@@ -458,6 +463,8 @@ class AdaptiveEngine:
             return AdaptiveResult(
                 "completed", verdict, final, workspace.snapshot(), topology.export(), calls, usage,
             )
+        except PendingModelJob:
+            raise
         except Exception as exc:
             return AdaptiveResult(
                 "failed", None, None, workspace.snapshot(), topology.export(), calls, usage,

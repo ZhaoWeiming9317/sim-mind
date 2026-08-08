@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -221,62 +220,3 @@ class FakeProvider:
                 "uncertainties": [],
             }
         return GenerationResult(data=data, usage={"input_tokens": 10, "output_tokens": 10, "total_tokens": 20})
-
-
-class OpenAIProvider:
-    def __init__(self, model: str = "gpt-5-mini") -> None:
-        try:
-            from openai import OpenAI
-        except ImportError as exc:
-            raise RuntimeError("install the openai package to use --provider openai") from exc
-        self._client = OpenAI()
-        self._model = model
-
-    def generate(
-        self, system: str, payload: dict[str, Any], schema: dict[str, Any] | None = None
-    ) -> GenerationResult:
-        if schema is None and payload.get("kind") == "review":
-            schema = {
-                "type": "object",
-                "properties": {
-                    "accepted": {"type": "boolean"},
-                    "issues": {"type": "array", "items": {"type": "string"}},
-                    "final_answer": {"type": "string"},
-                    "summary": {"type": "string"},
-                },
-                "required": ["accepted", "issues", "final_answer", "summary"],
-                "additionalProperties": False,
-            }
-        elif schema is None:
-            schema = {
-                "type": "object",
-                "properties": {
-                    "answer": {"type": "string"},
-                    "summary": {"type": "string"},
-                    "claims": {"type": "array", "items": {"type": "string"}},
-                    "uncertainties": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["answer", "summary", "claims", "uncertainties"],
-                "additionalProperties": False,
-            }
-        response = self._client.responses.create(
-            model=self._model,
-            instructions=system,
-            input=json.dumps(payload, ensure_ascii=False),
-            text={"format": {
-                "type": "json_schema", "name": f"brain_{payload.get('kind', 'draft')}",
-                "strict": True, "schema": schema,
-            }},
-        )
-        try:
-            value = json.loads(response.output_text)
-        except (TypeError, json.JSONDecodeError) as exc:
-            raise ValueError("model did not return a JSON object") from exc
-        if not isinstance(value, dict):
-            raise ValueError("model output must be a JSON object")
-        usage = response.usage
-        return GenerationResult(data=value, usage={
-            "input_tokens": int(getattr(usage, "input_tokens", 0) or 0),
-            "output_tokens": int(getattr(usage, "output_tokens", 0) or 0),
-            "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
-        })

@@ -6,14 +6,11 @@ import json
 import sys
 from pathlib import Path
 
-from brain import AdaptiveEngine, BrainEngine, BrainStore, FakeProvider, OpenAIProvider
+from brain import AdaptiveEngine, BrainEngine, BrainStore, FakeProvider
+from brain.host import resume_host_run, start_host_run, submit_host_result
 
 
 DEFAULT_DB = Path(__file__).resolve().parents[1] / ".sim_mem" / "brain.db"
-
-
-def _provider(name: str, model: str):
-    return FakeProvider() if name == "fake" else OpenAIProvider(model=model)
 
 
 def _print(value: object) -> None:
@@ -30,9 +27,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--input-file", help="read the user task from a UTF-8 file")
     run.add_argument("--session", default="default")
     run.add_argument("--review", choices=["auto", "always", "never"], default="auto")
-    run.add_argument("--provider", choices=["openai", "fake"], default="openai")
+    run.add_argument("--provider", choices=["host", "fake"], default="host")
     run.add_argument("--mode", choices=["minimal", "adaptive-isolated"], default="adaptive-isolated")
-    run.add_argument("--model", default="gpt-5-mini")
     run.add_argument("--max-model-calls", type=int, default=None)
     run.add_argument("--memory-seed-id", action="append", help="explicit constellation seed; repeatable")
     run.add_argument("--json", action="store_true", help="print the full record")
@@ -53,6 +49,13 @@ def build_parser() -> argparse.ArgumentParser:
     sleep_inputs.add_argument("--session")
     sleep_inputs.add_argument("--status", choices=["pending", "consumed"], default="pending")
     sleep_inputs.add_argument("--limit", type=int, default=100)
+    resume = sub.add_parser("resume", help="resume a host-driven run")
+    resume.add_argument("--run-id", required=True)
+    submit = sub.add_parser("submit", help="submit one isolated host job result and continue")
+    submit.add_argument("--run-id", required=True)
+    submit.add_argument("--job-id", required=True)
+    submit.add_argument("--result", help="JSON object returned by the isolated host agent")
+    submit.add_argument("--result-file", help="UTF-8 JSON result file")
     return parser
 
 
@@ -93,6 +96,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "sleep-inputs":
         _print(store.list_sleep_inputs(args.session, args.status, args.limit))
         return 0
+    if args.command == "resume":
+        _print(resume_host_run(store, args.run_id))
+        return 0
+    if args.command == "submit":
+        if bool(args.result) == bool(args.result_file):
+            print("provide exactly one of --result or --result-file", file=sys.stderr)
+            return 2
+        raw = Path(args.result_file).read_text(encoding="utf-8") if args.result_file else args.result
+        response = json.loads(raw)
+        _print(submit_host_result(store, args.run_id, args.job_id, response))
+        return 0
 
     if bool(args.input) == bool(args.input_file):
         print("provide exactly one of --input or --input-file", file=sys.stderr)
@@ -104,11 +118,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         query = args.input
 
-    try:
-        provider = _provider(args.provider, args.model)
-    except Exception as exc:
-        print(str(exc), file=sys.stderr)
-        return 2
+    if args.provider == "host":
+        if args.mode != "adaptive-isolated":
+            print("host provider currently requires --mode adaptive-isolated", file=sys.stderr)
+            return 2
+        budget = args.max_model_calls if args.max_model_calls is not None else 24
+        _print(start_host_run(store, query, args.session, budget, args.memory_seed_id))
+        return 0
+    provider = FakeProvider()
     if args.mode == "adaptive-isolated":
         budget = args.max_model_calls if args.max_model_calls is not None else 24
         result = AdaptiveEngine(provider, store=store).run(

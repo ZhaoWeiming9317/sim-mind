@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -41,33 +40,3 @@ class FakeProvider:
         else:
             raise ValueError(f"unknown fake REM phase: {payload['kind']}")
         return GenerationResult(data, {"input_tokens": 10, "output_tokens": 10, "total_tokens": 20})
-
-
-class OpenAIProvider:
-    def __init__(self, model: str = "gpt-5-mini") -> None:
-        self.model = model
-        self.client = None
-
-    def generate(
-        self, system: str, payload: dict[str, Any], schema: dict[str, Any],
-    ) -> GenerationResult:
-        if self.client is None:
-            try:
-                from openai import OpenAI
-            except ImportError as exc:
-                raise RuntimeError("install requirements.txt to use the OpenAI REM provider") from exc
-            self.client = OpenAI()
-        response = self.client.responses.create(
-            model=self.model, instructions=system,
-            input=json.dumps(payload, ensure_ascii=False),
-            text={"format": {
-                "type": "json_schema", "name": payload["kind"], "strict": True, "schema": schema,
-            }},
-        )
-        data = json.loads(response.output_text)
-        usage = response.usage
-        return GenerationResult(data, {
-            "input_tokens": int(getattr(usage, "input_tokens", 0) or 0),
-            "output_tokens": int(getattr(usage, "output_tokens", 0) or 0),
-            "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
-        })

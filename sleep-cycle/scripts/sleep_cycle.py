@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
-from cycle import FakeProvider, OpenAIProvider, SleepCycleEngine, SleepStore
+from cycle import FakeProvider, SleepCycleEngine, SleepStore
+from cycle.host import resume_host_run, start_host_run, submit_host_result
 
 
 DEFAULT_DB = Path(__file__).resolve().parents[2] / "simulate-brain" / ".sim_mem" / "brain.db"
@@ -20,10 +22,16 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--limit", type=int, default=100)
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--json", action="store_true")
-    run.add_argument("--provider", choices=["openai", "fake"], default="openai")
-    run.add_argument("--model", default="gpt-5-mini")
+    run.add_argument("--provider", choices=["host", "fake"], default="host")
     run.add_argument("--max-model-calls", type=int, default=2)
     sub.add_parser("inspect")
+    resume = sub.add_parser("resume", help="resume a host-driven sleep run")
+    resume.add_argument("--run-id", required=True)
+    submit = sub.add_parser("submit", help="submit one isolated host job result and continue")
+    submit.add_argument("--run-id", required=True)
+    submit.add_argument("--job-id", required=True)
+    submit.add_argument("--result", help="JSON object returned by the isolated host agent")
+    submit.add_argument("--result-file", help="UTF-8 JSON result file")
     return parser
 
 
@@ -33,8 +41,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "inspect":
         print(json.dumps(store.inspect(), ensure_ascii=False, indent=2))
         return 0
-    provider = FakeProvider() if args.provider == "fake" else OpenAIProvider(args.model)
-    result = SleepCycleEngine(store, provider).run(
+    if args.command == "resume":
+        print(json.dumps(resume_host_run(store, args.run_id), ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "submit":
+        if bool(args.result) == bool(args.result_file):
+            print("provide exactly one of --result or --result-file", file=sys.stderr)
+            return 2
+        raw = Path(args.result_file).read_text(encoding="utf-8") if args.result_file else args.result
+        response = json.loads(raw)
+        value = submit_host_result(store, args.run_id, args.job_id, response)
+        print(json.dumps(value, ensure_ascii=False, indent=2))
+        return 0
+    if args.provider == "host":
+        value = start_host_run(store, args.session, args.limit, args.dry_run, args.max_model_calls)
+        print(json.dumps(value, ensure_ascii=False, indent=2))
+        return 0
+    result = SleepCycleEngine(store, FakeProvider()).run(
         args.session, args.limit, args.dry_run, args.max_model_calls,
     )
     if args.json:

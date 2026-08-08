@@ -9,9 +9,27 @@ from pathlib import Path
 from brain import AdaptiveEngine, BrainStore, FakeProvider
 from brain.providers import GenerationResult
 from brain.topology import MemoryConstellation, MemoryEdge, MemoryNode
+from brain.host import start_host_run, submit_host_result
 
 
 class AdaptiveEngineTests(unittest.TestCase):
+    def test_host_protocol_runs_complete_tick_without_model_sdk(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            executor = FakeProvider()
+            state = start_host_run(store, "host-neutral cognition", "host-session")
+            seen_jobs = []
+            while state["status"] == "waiting":
+                job = state["job"]
+                seen_jobs.append(job["job_id"])
+                generated = executor.generate(job["system"], job["payload"], job["schema"])
+                state = submit_host_result(store, state["run_id"], job["job_id"], generated.data)
+            self.assertEqual(state["status"], "completed")
+            self.assertEqual(state["result"]["verdict"], "RESPONSE")
+            self.assertEqual(len(seen_jobs), 20)
+            self.assertEqual(len(seen_jobs), len(set(seen_jobs)))
+            self.assertEqual(len(store.list_sleep_inputs("host-session")), 1)
+
     def test_complete_isolated_tick_produces_collision_spawn(self) -> None:
         result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=20)
         self.assertEqual(result.status, "completed")
