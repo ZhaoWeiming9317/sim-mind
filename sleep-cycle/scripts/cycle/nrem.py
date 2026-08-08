@@ -11,6 +11,7 @@ from .models import EdgeIncrement, NodePatch, NremPatch
 def build_nrem_patch(
     inputs: list[dict[str, Any]], existing_nodes: list[dict[str, Any]],
     prior_session_nodes: dict[str, tuple[int, str, float]],
+    cd_boost: float = 0.0,
 ) -> NremPatch:
     patch = NremPatch(input_ids=[int(item["id"]) for item in inputs])
     node_index = {item["node_id"]: item for item in existing_nodes}
@@ -47,10 +48,11 @@ def build_nrem_patch(
                 continue
             replay_factor = (left_importance + right_importance) / 2
             delta = 0.05 * left_importance * right_importance * (0.5 + 1.5 * replay_factor)
+            delta *= 1 + max(0.0, min(0.1, cd_boost))
             if delta > 0:
                 patch.edges.append(EdgeIncrement(
                     left_id, right_id, "related_to", round(delta, 6),
-                    f"NREM Hebbian adjacent ticks {left_tick}->{right_tick}",
+                    f"NREM Hebbian adjacent ticks {left_tick}->{right_tick}; cd_boost={cd_boost:.3f}",
                 ))
 
     levels = {round(node.importance, 1) for node in patch.nodes}

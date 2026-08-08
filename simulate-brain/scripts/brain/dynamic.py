@@ -25,3 +25,20 @@ def validate_self_selection(
             f"{capability_name} relevance must be -3 or 3"
         )
     return relevance == 3
+
+
+def validate_intent_drift(value: dict[str, Any]) -> str:
+    coherence, drift = value.get("focus_coherence"), value.get("focus_drift")
+    expected = (
+        "ask-to-clarify" if coherence == -3 and drift == 3
+        else "brief-back" if coherence == -3
+        else "auto-converge"
+    )
+    if value.get("verdict") != expected:
+        raise DynamicSelectionError(
+            f"intent drift verdict must be {expected} for coherence={coherence}, drift={drift}"
+        )
+    signal = value.get("signal")
+    if (expected == "ask-to-clarify") != (signal == "intent_ambiguous"):
+        raise DynamicSelectionError("intent_ambiguous signal must match ask-to-clarify")
+    return expected

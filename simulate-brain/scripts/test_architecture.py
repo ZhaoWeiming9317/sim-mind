@@ -7,7 +7,7 @@ from brain.collision import merge_collision
 from brain.competition import apply_spotlight_competition
 from brain.dispatcher import CapabilityContractError, IsolatedDispatcher
 from brain.providers import GenerationResult
-from brain.registry import capability
+from brain.registry import capability, capabilities_for_phase
 from brain.topology import CognitiveEdge, CognitiveTopology, MemoryConstellation, MemoryEdge, MemoryNode
 from brain.workspace import Workspace
 from brain.lifecycle import LifecycleState, advance_lifecycle
@@ -15,7 +15,7 @@ from brain.lateral import reactivation_targets, select_signals
 from brain.reentry import critic_reentry_decision
 from brain.grounding import audit_grounding
 from brain.gating import heartbeat_active
-from brain.dynamic import DynamicSelectionError, validate_self_selection
+from brain.dynamic import DynamicSelectionError, validate_intent_drift, validate_self_selection
 from brain.bridge import prepare_ltm_candidate
 
 
@@ -29,6 +29,28 @@ class RecordingProvider:
         self.payload = payload
         self.schema = schema
         return GenerationResult(self.output, {"total_tokens": 1})
+
+
+class RegistryTests(unittest.TestCase):
+    def test_broadcast_order_comes_from_registry(self) -> None:
+        self.assertEqual(
+            [item.name for item in capabilities_for_phase("broadcast")],
+            ["generator", "challenger", "pattern_detector"],
+        )
+        for item in capabilities_for_phase("broadcast"):
+            self.assertEqual(len(item.writes), 2)
+            self.assertTrue(item.writes[0].endswith("_signal"))
+
+    def test_intent_drift_relationship_is_mechanically_validated(self) -> None:
+        self.assertEqual(validate_intent_drift({
+            "focus_coherence": -3, "focus_drift": 3,
+            "verdict": "ask-to-clarify", "signal": "intent_ambiguous",
+        }), "ask-to-clarify")
+        with self.assertRaises(DynamicSelectionError):
+            validate_intent_drift({
+                "focus_coherence": 3, "focus_drift": 1,
+                "verdict": "ask-to-clarify", "signal": "intent_ambiguous",
+            })
 
 
 class WorkspaceIsolationTests(unittest.TestCase):
@@ -135,7 +157,8 @@ class DispatcherTests(unittest.TestCase):
         workspace = Workspace()
         workspace.write("spotlight.selected", ["focus"])
         workspace.write("think.challenges", ["must stay hidden"])
-        provider = RecordingProvider({"candidates": [
+        provider = RecordingProvider({
+            "signal": {"relevance": 3, "headline": "three paths"}, "candidates": [
             {"title": "a", "summary": "a", "dimension": "structure", "provenance": ["focus"]},
             {"title": "b", "summary": "b", "dimension": "risk", "provenance": ["focus"]},
             {"title": "c", "summary": "c", "dimension": "boundary", "provenance": ["focus"]},
@@ -147,7 +170,7 @@ class DispatcherTests(unittest.TestCase):
         self.assertNotIn("challenges", provider.payload["workspace"].get("think", {}))
         self.assertEqual(len(workspace.read("think.candidates")), 3)
         self.assertEqual(usage["total_tokens"], 1)
-        self.assertEqual(topology.edges[0].target, "think.candidates")
+        self.assertEqual(topology.edges[-1].target, "think.candidates")
 
     def test_dispatcher_rejects_undeclared_write_contract(self) -> None:
         invalid = contract("generator")

@@ -49,8 +49,17 @@ def reentrant_coalitions(
     challenges: list[dict[str, Any]],
     collision_log: dict[str, Any],
     winner_title: str,
+    belief_revision: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     coalitions: list[dict[str, Any]] = []
+    if belief_revision:
+        coalitions.append({
+            "tick": tick, "type": "belief_revision", "source": "STM_Contradiction",
+            "text": (
+                f"[再入] [信念修正] 当前结论与 tick {belief_revision.get('conflicting_tick')} 冲突："
+                f"{belief_revision.get('old_summary', '')} | {belief_revision.get('reason', '')}"
+            ),
+        })
     rejected = [item for item in critic_scores if int(item.get("v_i", 0)) < 0]
     if rejected:
         loser = min(rejected, key=lambda item: int(item.get("v_i", 0)))
@@ -91,6 +100,8 @@ def apply_response_update(
     activation_vector: list[int] | None = None,
     grounding_unverified: list[dict[str, Any]] | None = None,
     ltm_candidate: dict[str, Any] | None = None,
+    belief_revision: dict[str, Any] | None = None,
+    unresolved_tension: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     state = deepcopy(previous)
     memory = state["working_memory"]
@@ -101,10 +112,11 @@ def apply_response_update(
     }])[-20:]
     log_entry = deepcopy(competition_log)
     log_entry["tick"] = tick
+    log_entry["unresolved_tension"] = deepcopy(unresolved_tension)
     memory["competition_log"] = (memory.get("competition_log", []) + [log_entry])[-7:]
     memory["collision_debris"] = collision_debris(collision_log, critic_scores, winner_title)
     memory["reentrant_coalitions"] = reentrant_coalitions(
-        tick, critic_scores, challenges, collision_log, winner_title
+        tick, critic_scores, challenges, collision_log, winner_title, belief_revision
     )
     memory["prev_lateral_edges"] = deepcopy(lateral_signals or [])
     history = memory.setdefault("activation_history", [])

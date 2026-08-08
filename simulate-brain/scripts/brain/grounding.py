@@ -16,8 +16,8 @@ def build_support_catalog(workspace: Any) -> list[dict[str, Any]]:
                     "critical": source == "challenge" and item.get("severity") == "high",
                 })
 
-    add("candidate", workspace.read("think.candidates", []), "title", "candidate")
-    add("challenge", workspace.read("think.challenges", []), "attack", "challenge")
+    add("candidate", workspace.read("think.candidates") or [], "title", "candidate")
+    add("challenge", workspace.read("think.challenges") or [], "attack", "challenge")
     add("evidence", workspace.read("evidence.selected", []), "finding", "evidence")
     patterns = workspace.read("think.patterns.signals", [])
     add("pattern", patterns, "evidence", "pattern")

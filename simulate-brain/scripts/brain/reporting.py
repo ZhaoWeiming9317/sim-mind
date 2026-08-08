@@ -5,6 +5,7 @@ from typing import Any
 
 def format_report(
     raw: dict[str, Any] | None, audit: dict[str, Any] | None, verdict: str | None,
+    convergent_streak_warning: bool = False,
 ) -> str:
     """Assemble the Reporter's structured output into a human-readable markdown report.
 
@@ -52,5 +53,10 @@ def format_report(
             refs = ", ".join(str(ref) for ref in assertion.get("support_refs", []))
             suffix = f" (refs: {refs})" if refs else ""
             lines.append(f"- {assertion.get('text', '')}{suffix}")
+    if convergent_streak_warning:
+        lines.extend([
+            "", "## 共盲风险", "",
+            "系统已连续至少 5 个 tick 收敛；无碰撞不能区分真同意与共享盲区，建议引入外部反例。",
+        ])
     lines.append("")
     return "\n".join(lines)

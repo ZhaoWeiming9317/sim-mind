@@ -71,6 +71,23 @@ class SleepCycleTests(unittest.TestCase):
         self.assertGreater(edge[1], 0.02)
         self.assertLessEqual(edge[1], 0.4)
 
+    def test_activation_history_restores_bounded_causal_density_bridge(self) -> None:
+        first = payload("cd", 1, "first selected memory")
+        second = payload("cd", 2, "second selected memory")
+        first["activation_history"] = [{"tick": 1, "vector": [1, 0, 0, 1, 0, 0, 1, 0, 1]}]
+        second["activation_history"] = first["activation_history"] + [{
+            "tick": 2, "vector": [1, 1, 0, 1, 1, 0, 1, 0, 1],
+        }]
+        self.enqueue(first)
+        self.enqueue(second)
+        result = SleepCycleEngine(self.store).run()
+        report = result.patch["causal_density"]
+        self.assertEqual(report["transition_count"], 1)
+        self.assertGreater(report["nrem_weight_boost"], 0)
+        self.assertTrue(any(edge["from"] == "generator" for edge in report["edges"]))
+        related = next(edge for edge in result.patch["edges"] if edge["edge_type"] == "related_to")
+        self.assertIn("cd_boost=", related["rationale"])
+
     def test_duplicate_memory_reinforces_one_node_and_tracks_both_sessions(self) -> None:
         self.enqueue(payload("a", 1, "preserve role isolation"))
         SleepCycleEngine(self.store).run()
@@ -144,6 +161,7 @@ class SleepCycleTests(unittest.TestCase):
             self.enqueue(payload("host", tick, summary))
         executor = FakeProvider()
         state = start_host_run(self.store)
+        self.assertEqual(state["job"]["dispatch"]["mode"], "fresh_isolated_subagent_required")
         jobs = []
         while state["status"] == "waiting":
             job = state["job"]

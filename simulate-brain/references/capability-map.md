@@ -20,7 +20,7 @@ Reimplement the prototype without collapsing its cognitive mechanisms. Simplify 
 | Arbitrator independence | Arbitrator may disagree with Critic and must inspect high-severity challenges directly | Give Arbitrator an independent Workspace projection and preserve RESPONSE/THINK_MORE/DCM |
 | Dynamic self-selection | Dynamic capabilities receive broadcasts and decide whether to activate | Preserve Level 1 signal, null response, activation vector, and top-down reactivation |
 | Lateral causality | Agent signals can alter another agent within or across ticks | Preserve bounded lateral signals, reactivation, and previous-lateral-edge carry-forward |
-| Collision lifecycle | Divergent/convergent mode reflects whether ideas are still changing | Derive mode mechanically from verified concessions and spawns; keep cold/active FSM |
+| Collision lifecycle | Divergent/convergent mode reflects whether ideas are still changing | Bound and apply Critic's productive-collision count over the verified battlefield; keep cold/active FSM |
 | Re-entry | Evaluation can causally alter later generation and challenge behavior | Preserve bounded Critic back-edge and adversarial cross-tick coalitions |
 | Grounding | Unsupported or omitted assertions become future adversarial material | Preserve mechanical pointer checks and next-tick Challenger ablation/omission attacks |
 | Offline memory bridge | Only accepted, grounded online results may become consolidation inputs | Isolated Memory Encoder emits story/candidate; atomically publish a versioned sleep outbox without touching the LTM graph |

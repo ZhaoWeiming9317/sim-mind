@@ -14,6 +14,7 @@ from .providers import FakeProvider, ModelProvider
 from .rem import build_rem_probes, run_rem
 from .community import detect_communities, project_graph
 from .forgetting import plan_forgetting
+from .causal_density import analyze_activation_history
 
 
 class SleepCycleEngine:
@@ -30,9 +31,12 @@ class SleepCycleEngine:
             inputs = self.store.pending(session_id, limit)
             existing_nodes = self.store.graph_nodes()
             existing_edges = self.store.graph_edges()
+            causal_density = analyze_activation_history(inputs)
             patch = build_nrem_patch(
                 inputs, existing_nodes, self.store.prior_session_nodes(),
+                causal_density["nrem_weight_boost"],
             )
+            patch.causal_density = causal_density
             patch.remove_nodes = plan_forgetting(
                 existing_nodes, existing_edges, self.store.graph_metadata(), patch,
             )

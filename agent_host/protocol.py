@@ -83,6 +83,15 @@ class HostProtocol:
         job = {
             "job_id": job_id, "run_id": run_id, "sequence": seq, "kind": row["kind"],
             "system": system, "payload": payload, "schema": schema,
+            "dispatch": {
+                "mode": "fresh_isolated_subagent_required",
+                "instruction": (
+                    "Main agent: do not perform this cognitive role yourself. Delegate system, payload, and "
+                    "schema to a fresh isolated subagent with no prior role transcript, then submit only its "
+                    "schema-valid JSON result. If isolated subagents are unavailable, report that full mode is "
+                    "unsupported; never merge the role into the main context."
+                ),
+            },
         }
         return job, json.loads(row["response_json"]) if row["response_json"] else None
 

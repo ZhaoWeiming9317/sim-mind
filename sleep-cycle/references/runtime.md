@@ -17,6 +17,8 @@ Skip rows without an LTM candidate for graph construction, but consume them on a
 
 NREM must not generate semantic associations.
 
+Before NREM weighting, deduplicate per-session activation history and estimate cross-tick conditional agent activation. Persist the auditable CD edge list in the patch and cap its global Hebbian weight correction at `0.1`. Treat it as a selection-topology signal, never as proof of semantic causality.
+
 ## REM
 
 1. Mechanically prioritize elimination-replay pairs, cross-community pairs, and topologically unconnected remote endpoints.

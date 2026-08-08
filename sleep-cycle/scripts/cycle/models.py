@@ -33,6 +33,7 @@ class NremPatch:
     remove_nodes: list[str] = field(default_factory=list)
     community_assignments: dict[str, int] = field(default_factory=dict)
     fragmentation_report: dict[str, Any] = field(default_factory=dict)
+    causal_density: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -13,11 +13,219 @@ from brain.host import start_host_run, submit_host_result
 
 
 class AdaptiveEngineTests(unittest.TestCase):
+    def test_core_self_selection_changes_the_executed_path(self) -> None:
+        class SilentCore(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.kinds = []
+
+            def generate(self, system, payload, schema=None):
+                kind = payload.get("kind")
+                self.kinds.append(kind)
+                if kind == "generator":
+                    return GenerationResult({
+                        "signal": {"relevance": -3, "headline": "no useful construction"},
+                        "candidates": None,
+                    })
+                if kind == "challenger":
+                    return GenerationResult({
+                        "signal": {"relevance": -3, "headline": "no material attack"},
+                        "challenges": None,
+                    })
+                return super().generate(system, payload, schema)
+
+        provider = SilentCore()
+        result = AdaptiveEngine(provider).run("underspecified thought")
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.workspace["signals"]["activation_vector"][3:5], [0, 0])
+        self.assertNotIn("generator_collision", provider.kinds)
+        self.assertNotIn("challenger_collision", provider.kinds)
+        self.assertNotIn("generator_lateral", provider.kinds)
+        self.assertNotIn("pd_coverage", provider.kinds)
+
+    def test_convergent_tick_enables_dmn_on_next_tick(self) -> None:
+        class SettlingProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.kinds = []
+
+            def generate(self, system, payload, schema=None):
+                kind = payload.get("kind")
+                self.kinds.append(kind)
+                result = super().generate(system, payload, schema)
+                if kind == "spotlight_scorer":
+                    result.data["assessment"]["scores"][-1]["primary"] = 1
+                if kind == "generator_collision":
+                    result.data.clear()
+                    result.data.update({"concessions": [], "rebuttals": [], "spawns": []})
+                if kind == "critic":
+                    result.data["collision_raw"]["productive_collision"] = 0
+                return result
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            provider = SettlingProvider()
+            engine = AdaptiveEngine(provider, store=store)
+            first = engine.run("settle this frame", "same-session", max_model_calls=28)
+            split = len(provider.kinds)
+            second = engine.run("continue this frame", "same-session", max_model_calls=28)
+            self.assertEqual(first.workspace["state"]["entropy"]["current_mode"], "convergent")
+            self.assertIn("dmn", provider.kinds[split:])
+            self.assertEqual(second.workspace["signals"]["activation_vector"][1], 1)
+
+    def test_free_text_pattern_uses_structured_causal_kind(self) -> None:
+        class CausalLabelProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.kinds = []
+
+            def generate(self, system, payload, schema=None):
+                kind = payload.get("kind")
+                self.kinds.append(kind)
+                if kind == "pattern_detector":
+                    return GenerationResult({
+                        "signal": {"relevance": 3, "headline": "隐藏混杂"},
+                        "patterns": {"headline": "自由文本", "signals": [{
+                            "pattern": "中文自由描述，不需匹配英文名称",
+                            "causal_kind": "confounding", "confidence": "high",
+                            "affected_component": "claim", "suggested_action": "validate",
+                            "evidence": "two causes move together",
+                        }]},
+                    })
+                return super().generate(system, payload, schema)
+
+        provider = CausalLabelProvider()
+        result = AdaptiveEngine(provider).run("causal ambiguity", max_model_calls=28)
+        self.assertEqual(result.status, "completed")
+        self.assertIn("causal_validator", provider.kinds)
+        self.assertEqual(result.workspace["think"]["structural_bypass"][0]["source"], "Pattern_Detector")
+
+    def test_intent_drift_can_exit_before_think(self) -> None:
+        class ClarifyingProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.kinds = []
+
+            def generate(self, system, payload, schema=None):
+                self.kinds.append(payload.get("kind"))
+                if payload.get("kind") == "intent_drift":
+                    return GenerationResult({
+                        "focus_coherence": -3, "focus_drift": 3,
+                        "verdict": "ask-to-clarify", "signal": "intent_ambiguous",
+                        "brief": "Please clarify which prior frame should remain authoritative.",
+                    })
+                return super().generate(system, payload, schema)
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            AdaptiveEngine(FakeProvider(), store=store).run("establish frame", "drift-session")
+            provider = ClarifyingProvider()
+            result = AdaptiveEngine(provider, store=store).run("replace or extend it", "drift-session")
+            self.assertEqual(result.verdict, "CLARIFY")
+            self.assertEqual(provider.kinds[-1], "intent_drift")
+            self.assertNotIn("generator", provider.kinds)
+
+    def test_belief_revision_and_unresolved_tension_reenter_next_tick(self) -> None:
+        class FeedbackProvider(FakeProvider):
+            def generate(self, system, payload, schema=None):
+                result = super().generate(system, payload, schema)
+                if payload.get("kind") == "arbitrator":
+                    result.data["unresolved_tension"] = {
+                        "attack_headline": "boundary remains open", "attack_target": "elastic typed boundary",
+                        "reason": "winner does not answer the boundary",
+                    }
+                if payload.get("kind") == "memory_encoder" and payload["workspace"]["state"].get("stm"):
+                    prior = payload["workspace"]["state"]["stm"][0]
+                    result.data["belief_revision"] = {
+                        "conflicting_tick": prior["tick"], "old_summary": prior["W_t_summary"],
+                        "reason": "new conclusion reverses the old boundary",
+                    }
+                return result
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            engine = AdaptiveEngine(FeedbackProvider(), store=store)
+            engine.run("first belief", "feedback-session", max_model_calls=28)
+            engine.run("reverse belief", "feedback-session", max_model_calls=28)
+            state = store.load_adaptive_session("feedback-session")
+            self.assertEqual(state["working_memory"]["reentrant_coalitions"][0]["type"], "belief_revision")
+            self.assertEqual(
+                state["working_memory"]["competition_log"][-1]["unresolved_tension"]["source_tick"], 2,
+            )
+
+    def test_dynamic_role_can_send_lateral_signal_and_history_is_visible(self) -> None:
+        class DynamicLateralProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.history = None
+
+            def generate(self, system, payload, schema=None):
+                kind = payload.get("kind")
+                if kind == "generator" and not payload.get("phase_input", {}).get("top_down_override"):
+                    return GenerationResult({
+                        "signal": {"relevance": -3, "headline": "no initial construction"},
+                        "candidates": None,
+                    })
+                if kind == "pattern_detector":
+                    self.history = payload["workspace"]["state"]["activation_history"]
+                    return GenerationResult({
+                        "signal": {"relevance": 3, "headline": "dynamic pattern"},
+                        "patterns": {"headline": "dynamic pattern", "signals": [{
+                            "pattern": "weak recurrence", "causal_kind": None, "confidence": "medium",
+                            "affected_component": "frame", "suggested_action": "inspect recurrence",
+                            "evidence": "repeated boundary",
+                        }]},
+                    })
+                if kind == "pattern_detector_lateral":
+                    return GenerationResult({"lateral_signal": {
+                        "target": "generator", "message": "construct from the repeated boundary", "urgency": "high",
+                    }})
+                return super().generate(system, payload, schema)
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            AdaptiveEngine(FakeProvider(), store=store).run("seed history", "dynamic-session")
+            provider = DynamicLateralProvider()
+            result = AdaptiveEngine(provider, store=store).run(
+                "use dynamic history", "dynamic-session", max_model_calls=28,
+            )
+            self.assertTrue(provider.history)
+            self.assertTrue(any(
+                edge["source"] == "pattern_detector" and edge["edge_type"] == "lateral"
+                for edge in result.cognitive_topology
+            ))
+            self.assertTrue(any(
+                item["target"] == "generator" and item["responded"]
+                for item in result.workspace["lateral"]["reactivations"]
+            ))
+            self.assertEqual(result.workspace["signals"]["activation_vector"][3], 1)
+            self.assertIsNotNone(result.workspace["think"]["dimension_coverage"])
+
+    def test_fifth_convergent_tick_emits_common_blindness_warning(self) -> None:
+        from brain.lifecycle import LifecycleState
+
+        class NoGrowthProvider(FakeProvider):
+            def generate(self, system, payload, schema=None):
+                result = super().generate(system, payload, schema)
+                if payload.get("kind") == "generator_collision":
+                    result.data.clear()
+                    result.data.update({"concessions": [], "rebuttals": [], "spawns": []})
+                if payload.get("kind") == "critic":
+                    result.data["collision_raw"]["productive_collision"] = 0
+                return result
+
+        result = AdaptiveEngine(NoGrowthProvider()).run(
+            "stable frame", lifecycle=LifecycleState("convergent", "active", 4), max_model_calls=28,
+        )
+        self.assertTrue(result.workspace["signals"]["convergent_streak_warning"])
+        self.assertIn("共盲风险", result.report)
+
     def test_host_protocol_runs_complete_tick_without_model_sdk(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = BrainStore(Path(directory) / "brain.db")
             executor = FakeProvider()
             state = start_host_run(store, "host-neutral cognition", "host-session")
+            self.assertEqual(state["job"]["dispatch"]["mode"], "fresh_isolated_subagent_required")
             seen_jobs = []
             while state["status"] == "waiting":
                 job = state["job"]
@@ -130,6 +338,7 @@ class AdaptiveEngineTests(unittest.TestCase):
                         "W_t": {"title": "absolute claim", "summary": "not committed", "source": "candidate", "basis": "type magnitude risk"},
                         "GVU_Fitness_Score": 0.4,
                         "dcm": {"status": "triggered", "reason": "absolute claim may be scalar"},
+                        "unresolved_tension": None,
                     }, {"total_tokens": 20})
                 return super().generate(system, payload, schema)
 

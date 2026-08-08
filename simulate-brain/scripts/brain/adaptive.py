@@ -19,11 +19,12 @@ from .feedback import (
 )
 from .grounding import audit_grounding, build_support_catalog
 from .gating import HEARTBEAT_INSTRUCTION, apply_skip_update, heartbeat_active
-from .dynamic import validate_self_selection
+from .dynamic import validate_intent_drift, validate_self_selection
 from .bridge import prepare_ltm_candidate, sleep_input, story_entry
 from .lifecycle import LifecycleState, advance_lifecycle
 from .lateral import reactivation_targets, select_signals
 from .providers import ModelProvider
+from .registry import capabilities_for_phase
 from .reentry import critic_reentry_decision, reentry_inputs
 from .reporting import format_report
 from .store import BrainStore
@@ -66,7 +67,7 @@ class AdaptiveEngine:
         session_id: str = "default",
         lifecycle: LifecycleState | None = None,
         memory_seed_ids: list[str] | None = None,
-        max_model_calls: int = 24,
+        max_model_calls: int = 28,
     ) -> AdaptiveResult:
         workspace = Workspace()
         topology = CognitiveTopology()
@@ -147,6 +148,27 @@ class AdaptiveEngine:
                 "peripheral_count": len(competition.peripheral),
             }))
 
+            prior_focus = workspace.read("state.core_self.focus", "")
+            if prior_focus and len(competition.selected) >= 2:
+                spend(dispatcher.execute("intent_drift", contract("intent_drift"), workspace, tick=tick))
+                drift_verdict = validate_intent_drift(workspace.read("drift.*", {}))
+                if drift_verdict == "ask-to-clarify":
+                    workspace.write("signals.activation_vector", [1, 0, 0, 0, 0, 0, 0, 0, 0])
+                    if self.store:
+                        self.store.save_adaptive_session(
+                            session_id, apply_skip_update(session_state, tick),
+                        )
+                    return AdaptiveResult(
+                        "completed", "CLARIFY", workspace.read("drift.brief"),
+                        workspace.snapshot(), topology.export(), calls, usage,
+                    )
+            else:
+                workspace.write("drift.focus_coherence", 3)
+                workspace.write("drift.focus_drift", -3)
+                workspace.write("drift.verdict", "auto-converge")
+                workspace.write("drift.signal", None)
+                workspace.write("drift.brief", "")
+
             constellation = self.constellation or (self.store.load_constellation() if self.store else MemoryConstellation())
             seeds = memory_seed_ids if memory_seed_ids is not None else constellation.select_seed_ids(query)
             workspace.write("ltm.seed_ids", seeds)
@@ -185,33 +207,57 @@ class AdaptiveEngine:
             workspace.write("evidence.collision_pair", None)
 
             spend(dispatcher.execute("pd_phase0", contract("pd_phase0"), workspace, tick=tick))
-            spend(dispatcher.execute("generator", contract("generator"), workspace, tick=tick))
             heartbeat = heartbeat_active(workspace.read("state.competition_log", []))
             workspace.write("signals.heartbeat_active", heartbeat)
-            spend(dispatcher.execute(
-                "challenger", contract("challenger"), workspace, tick=tick,
-                extra={"heartbeat_instruction": HEARTBEAT_INSTRUCTION} if heartbeat else None,
-            ))
-            if heartbeat:
-                topology.add(CognitiveEdge("competition_log", "challenger", "heartbeat", tick, {
-                    "window": 3,
-                }))
-            spend(dispatcher.execute("pattern_detector", contract("pattern_detector"), workspace, tick=tick))
-            pattern_active = validate_self_selection(
-                workspace.read("think.pattern_signal", {}), workspace.read("think.patterns"),
-                "pattern_detector",
-            )
-            spend(dispatcher.execute("pd_coverage", contract("pd_coverage"), workspace, tick=tick))
+            activation = {"retriever": retriever_active}
+            for spec in capabilities_for_phase("broadcast"):
+                extra = (
+                    {"heartbeat_instruction": HEARTBEAT_INSTRUCTION}
+                    if spec.name == "challenger" and heartbeat else None
+                )
+                spend(dispatcher.execute(spec.name, contract(spec.name), workspace, tick=tick, extra=extra))
+                active = validate_self_selection(
+                    workspace.read(spec.writes[0], {}), workspace.read(spec.writes[1]), spec.name,
+                )
+                if spec.name == "challenger" and heartbeat:
+                    topology.add(CognitiveEdge("competition_log", "challenger", "heartbeat", tick, {
+                        "window": 3,
+                    }))
+                    if not active:
+                        spend(dispatcher.execute(
+                            spec.name, contract(spec.name), workspace, tick=tick,
+                            extra={"heartbeat_instruction": HEARTBEAT_INSTRUCTION, "forced_retry": True},
+                        ))
+                        active = validate_self_selection(
+                            workspace.read(spec.writes[0], {}), workspace.read(spec.writes[1]), spec.name,
+                        )
+                activation[spec.name] = active
+            generator_active = activation.get("generator", False)
+            challenger_active = activation.get("challenger", False)
+            pattern_active = activation.get("pattern_detector", False)
+            structural_bypass = [
+                {
+                    "pattern": item.get("pattern", ""),
+                    "affected_component": item.get("affected_component", ""),
+                    "suggested_action": item.get("suggested_action", ""),
+                    "source": "Pattern_Detector", "bypass_reason": "confidence=high",
+                }
+                for item in (workspace.read("think.patterns") or {}).get("signals", [])
+                if item.get("confidence") == "high" and item.get("suggested_action")
+            ]
+            workspace.write("think.structural_bypass", structural_bypass)
+            if structural_bypass:
+                topology.add(CognitiveEdge(
+                    "pattern_detector", "arbitrator", "structural_bypass", tick,
+                    {"count": len(structural_bypass)},
+                ))
+            if generator_active:
+                spend(dispatcher.execute("pd_coverage", contract("pd_coverage"), workspace, tick=tick))
+            else:
+                workspace.write("think.dimension_coverage", None)
 
-            activation = {
-                "retriever": retriever_active,
-                "generator": bool(workspace.read("think.candidates", [])),
-                "challenger": bool(workspace.read("think.challenges", [])),
-                "pattern_detector": pattern_active,
-            }
-
-            candidates = workspace.read("think.candidates", [])
-            challenges = workspace.read("think.challenges", [])
+            candidates = workspace.read("think.candidates") or []
+            challenges = workspace.read("think.challenges") or []
             collision_occurred = bool(candidates and challenges)
             productive = 0
             if collision_occurred:
@@ -281,6 +327,24 @@ class AdaptiveEngine:
                 lateral_outputs.append(("challenger", output))
                 if output.get("revised_challenges") is not None:
                     workspace.write("think.challenges", output["revised_challenges"])
+            for source, active in (
+                ("retriever", activation["retriever"]),
+                ("pattern_detector", activation["pattern_detector"]),
+            ):
+                if not active:
+                    continue
+                output, call_usage = dispatcher.execute_transient(
+                    source, contract("observer_lateral"), workspace,
+                    {"peer_headlines": {
+                        "generator": workspace.read("think.generator_signal.headline", ""),
+                        "challenger": workspace.read("think.challenger_signal.headline", ""),
+                        "pattern_detector": workspace.read("think.pattern_signal.headline", ""),
+                        "retriever": workspace.read("evidence.signal.headline", ""),
+                    }, "collision_summary": workspace.read("think.collision_log", {})},
+                    phase_kind=f"{source}_lateral",
+                )
+                spend(call_usage)
+                lateral_outputs.append((source, output))
 
             lateral_signals = select_signals(lateral_outputs, state.mode)
             workspace.write("lateral.signals", lateral_signals)
@@ -316,6 +380,15 @@ class AdaptiveEngine:
                     selected, peripheral = gate_evidence(workspace.read("evidence.raw") or [])
                     workspace.write("evidence.selected", selected)
                     workspace.write("evidence.peripheral", peripheral)
+                elif target in {"generator", "challenger"}:
+                    spec = next(item for item in capabilities_for_phase("broadcast") if item.name == target)
+                    spend(dispatcher.execute(
+                        target, contract(target), workspace, tick=tick,
+                        extra={"top_down_override": signal["message"]},
+                    ))
+                    activation[target] = validate_self_selection(
+                        workspace.read(spec.writes[0], {}), workspace.read(spec.writes[1]), target,
+                    )
                 else:
                     continue
                 reactivations.append({"target": target, "source": signal["source"], "responded": activation[target]})
@@ -323,6 +396,8 @@ class AdaptiveEngine:
                     "responded": activation[target], "message": signal["message"],
                 }))
             workspace.write("lateral.reactivations", reactivations)
+            if activation["generator"] and workspace.read("think.dimension_coverage") is None:
+                spend(dispatcher.execute("pd_coverage", contract("pd_coverage"), workspace, tick=tick))
 
             activation_vector = [
                 1, 1 if workspace.read("think.dmn_injection") else 0,
@@ -366,16 +441,16 @@ class AdaptiveEngine:
                     phase_kind="challenger_reentry",
                 )
                 spend(call_usage)
-                prior_candidates = workspace.read("think.candidates", [])
+                prior_candidates = workspace.read("think.candidates") or []
                 rejected_titles = {
                     item.get("item") for item in workspace.read("critic.scores", [])
                     if int(item.get("v_i", 0)) == -3
                 }
                 survivors = [item for item in prior_candidates if item.get("title") not in rejected_titles]
-                workspace.write("think.candidates", survivors + generator_output["candidates"])
+                workspace.write("think.candidates", survivors + (generator_output["candidates"] or []))
                 workspace.write(
                     "think.challenges",
-                    workspace.read("think.challenges", []) + challenger_output["challenges"],
+                    (workspace.read("think.challenges") or []) + (challenger_output["challenges"] or []),
                 )
                 topology.add(CognitiveEdge("critic", "generator", "reentry", tick, {
                     "trigger_type": reentry.trigger_type,
@@ -385,6 +460,13 @@ class AdaptiveEngine:
                 }))
                 spend(dispatcher.execute("critic", contract("critic"), workspace, tick=tick))
                 workspace.write("think.re_entry_signal.completed", True)
+            if collision_occurred:
+                critic_productive = int(workspace.read(
+                    "critic.collision_raw.productive_collision", productive,
+                ))
+                productive = max(0, min(critic_productive, int(workspace.read(
+                    "signals.collision_intensity", critic_productive,
+                ))))
             next_state = advance_lifecycle(
                 state, collision_occurred, productive,
                 fragmentation_override=fragmentation_override,
@@ -394,6 +476,7 @@ class AdaptiveEngine:
                 "current_mode": next_state.mode, "collision_fsm_state": next_state.fsm,
                 "convergent_streak": next_state.convergent_streak,
             })
+            workspace.write("signals.convergent_streak_warning", next_state.convergent_streak >= 5)
             topology.add(CognitiveEdge("collision_lifecycle", "arbitrator", "mode_regulation", tick, {
                 "mode": next_state.mode,
             }))
@@ -401,6 +484,12 @@ class AdaptiveEngine:
 
             verdict = workspace.read("arbitration.verdict")
             winner = workspace.read("arbitration.W_t", {})
+            unresolved_tension = workspace.read("arbitration.unresolved_tension")
+            if unresolved_tension:
+                unresolved_tension.update({
+                    "source_tick": tick, "W_t_summary": str(winner.get("summary", ""))[:160],
+                })
+                workspace.write("arbitration.unresolved_tension", unresolved_tension)
             final = winner.get("summary") if verdict == "RESPONSE" else None
             report_text: str | None = None
             if verdict == "RESPONSE":
@@ -417,6 +506,11 @@ class AdaptiveEngine:
                 workspace.write("memory.ltm_candidate", prepare_ltm_candidate(
                     workspace.read("memory.ltm_candidate"), grounding_audit, session_id, tick,
                 ))
+                belief_revision = workspace.read("memory.belief_revision")
+                known_ticks = {int(item.get("tick", -1)) for item in workspace.read("state.stm", [])}
+                if belief_revision and int(belief_revision.get("conflicting_tick", -1)) not in known_ticks:
+                    belief_revision = None
+                    workspace.write("memory.belief_revision", None)
                 story = story_entry(
                     tick, workspace.read("state.entropy.current_mode", state.mode), verdict,
                     float(workspace.read("arbitration.GVU_Fitness_Score", 0.0)),
@@ -426,6 +520,7 @@ class AdaptiveEngine:
                 spend(dispatcher.execute("reporter", contract("reporter"), workspace, tick=tick))
                 report_text = format_report(
                     workspace.read("report.raw", {}), grounding_audit, verdict,
+                    bool(workspace.read("signals.convergent_streak_warning", False)),
                 )
                 workspace.write("report.final", report_text)
             else:
@@ -448,6 +543,8 @@ class AdaptiveEngine:
                         workspace.read("think.collision_log", {}), lateral_signals, activation_vector,
                         workspace.read("grounding.audit.unverified", []),
                         workspace.read("memory.ltm_candidate"),
+                        belief_revision,
+                        workspace.read("arbitration.unresolved_tension"),
                     )
                     payload = sleep_input(
                         session_id, tick, updated, workspace.read("memory.story_entry"),

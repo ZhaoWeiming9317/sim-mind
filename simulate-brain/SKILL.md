@@ -16,9 +16,9 @@ Use the deterministic runner instead of manually role-playing agents in one shar
    ```
 
 2. The default mode is `adaptive-isolated`; use `--mode minimal` only as the single-agent comparison control.
-3. The default `host` provider has no model SDK or API-key dependency. When the command returns `status=waiting`, run `job.system` plus `job.payload` in a fresh isolated AI context, require JSON matching `job.schema`, then submit it with `submit --run-id <run> --job-id <job> --result-file <json>`. Repeat with the returned job until completion. Never let the main agent synthesize a role response; if the host cannot create isolated contexts, use `--provider fake` only as a smoke test.
+3. The default `host` provider has no model SDK or API-key dependency. When the command returns `status=waiting`, obey `job.dispatch`: the main agent must delegate `job.system`, `job.payload`, and `job.schema` to a fresh isolated subagent, then submit only that subagent's JSON with `submit --run-id <run> --job-id <job> --result-file <json>`. Repeat with the returned job until completion. If isolated subagents are unavailable, report that full mode is unsupported; never let the main agent synthesize or merge a role response. Use `--provider fake` only for smoke tests.
 4. In `minimal` mode, add `--review always` for high-stakes checking or `--review never` when latency matters more than critique. Pass `--max-model-calls 1` to enforce its single-call budget.
-   The adaptive default hard limit is 24 calls, enough for Pre-Tick Gate, one DMN pass, one bounded Critic re-entry, and post-response Grounding; override it explicitly for experiments.
+   The adaptive default hard limit is 28 calls; selected-out roles and their dependent collision, lateral, causal, drift, and re-entry branches consume no further calls. Override it explicitly for experiments.
 5. Use `--input -` for stdin or `--input-file <path>` to avoid shell quoting problems.
 6. Read the final answer from `output.final`; the Reporter role assembles `output.report` — a human-readable markdown report (plain-language conclusion, evidence notes, and surviving caveats) emitted before the answer leaves the system. Use `--json` for the complete run record.
 
@@ -36,6 +36,7 @@ Inspect pending offline consolidation inputs with `sleep-inputs [--session <sess
 - Let isolated role calls own semantic work through allowlisted Workspace projections.
 - Preserve Generator, Challenger, Pattern Detector, Critic, Arbitrator, Retriever, DMN, Causal Validator, and Grounder boundaries.
 - Treat Retriever and Pattern Detector output as Level 1 signal plus `response|null`; selected-out roles must not leak placeholder content into downstream phases.
+- Let Generator and Challenger also return `response|null`; skip Collision and role-specific lateral work when either is absent. Let the Registry drive the broadcast set.
 - Keep collision, lateral passes, bounded re-entry, dual topology, and next-tick grounding feedback observable.
 - Let Memory Encoder create story and optional LTM candidates; let Python validate grounding refs and publish the sleep outbox, never LTM graph mutations.
 - Never edit or import from `../simulate-brain-proto`; it is the comparison baseline.

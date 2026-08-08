@@ -15,11 +15,13 @@ The runtime has two deliberately separate modes:
 - `minimal`: bounded `route -> draft -> review(optional) -> persist`; experimental control only.
 - `adaptive-isolated`: typed Workspace, Registry-projected role calls, collision, causal topology, arbitration, and constellation retrieval; target architecture under implementation.
 
-The adaptive hard limit defaults to 24 model calls. Skip uses one isolated Gate call. A normal active RESPONSE uses 21, including Grounder, Memory Encoder, and the Reporter (the last voice before the answer leaves the system); DMN and the single bounded Critic re-entry consume only their conditional allowance.
+The adaptive hard limit defaults to 28 model calls. Skip uses one isolated Gate call. Active call counts vary because Core and Dynamic roles may select out, while Intent Drift, DMN, Collision, active-role lateral passes, Causal Validator, and one Critic re-entry are conditional.
 
 Every adaptive role executes in a fresh stateless model call. The orchestrator cannot analyze content and agents cannot read undeclared Workspace paths. After a RESPONSE, Grounder decomposes the answer and selects support pointers; deterministic code only checks pointer existence and omission relationships. Failed checks become next-tick Challenger input.
 
-Retriever and Pattern Detector use the same dynamic envelope: a Level 1 `{relevance, headline}` signal plus a nullable content response. `relevance=-3` requires `response=null`; `relevance=3` requires non-empty content. Deterministic validation rejects inconsistent envelopes. Selected-out roles stay absent from the activation vector and cannot trigger downstream chains unless a bounded top-down reactivation produces a new valid response.
+Generator, Challenger, Retriever, and Pattern Detector use a Level 1 `{relevance, headline}` signal plus nullable content. `relevance=-3` requires `response=null`; `relevance=3` requires non-empty content. Registry order drives the broadcast set. Selected-out roles skip dependent Collision/lateral work and stay absent from the activation vector unless bounded top-down reactivation succeeds. Dynamic roles receive activation history and may lower their threshold after three silent ticks.
+
+Intent Drift may terminate a cross-tick ambiguity as `CLARIFY`. High-confidence PD signals form a structural bypass to Arbitrator; a separate `causal_kind` enum triggers Causal Validator without constraining free-text pattern labels. Critic's bounded `productive_collision` count drives the next divergent/convergent mode. Belief revisions and unresolved winner attacks re-enter the next tick; five convergent ticks emit a common-blindness warning.
 
 ## Routing
 
@@ -53,7 +55,7 @@ The adaptive runtime reads the latest sleep-cycle fragmentation report. `severel
 
 ## Model contract
 
-The default host-neutral protocol persists a run and exposes exactly one pending model job at a time. Each job contains `system`, allowlisted `payload`, and required JSON `schema`. Execute it in a fresh AI context and submit the JSON result; deterministic replay resumes from the beginning, consumes completed jobs in sequence, and stops at the next pending job. This preserves cognitive isolation without importing a vendor SDK. The main orchestrator may dispatch and submit but must not semantically answer a role's job.
+The default host-neutral protocol persists a run and exposes exactly one pending model job at a time. Each job contains `dispatch`, `system`, allowlisted `payload`, and required JSON `schema`. The main agent must obey `dispatch`, delegate the job to a fresh isolated subagent, and submit only its result. Deterministic replay consumes completed jobs in sequence and stops at the next pending job. A host without isolated subagents must report full mode unsupported rather than perform the role in the main context.
 
 In-process adapters used by tests implement `generate(system, payload, schema) -> GenerationResult`. Results contain structured data and optional normalized token usage.
 

@@ -42,7 +42,7 @@ class FakeProvider:
             reentry = workspace.get("state", {}).get("reentrant_coalitions", [])
             raw = [query, "retain cognitive isolation", "collapse all roles into one agent"]
             raw.extend(item.get("text", "") for item in reentry[:2] if item.get("text"))
-            data = {"raw": raw[:5], "speech_act_type": "discuss_about"}
+            data = {"raw": raw[:5], "speech_act_type": "discuss_about", "comparison_set": None}
         elif kind == "spotlight_scorer":
             raw = workspace.get("spotlight", {}).get("raw", [])
             data = {"assessment": {
@@ -55,6 +55,11 @@ class FakeProvider:
                     "sim": 3, "conclusion_conflict": True,
                 }] if len(raw) >= 3 else [],
             }}
+        elif kind == "intent_drift":
+            data = {
+                "focus_coherence": 3, "focus_drift": 1, "verdict": "auto-converge",
+                "signal": None, "brief": "",
+            }
         elif kind == "pd_phase0":
             data = {"dimension_map": {"attractor": "structure", "dimensions": [
                 {"name": "structure", "description": "component relations", "gravity": "primary"},
@@ -89,7 +94,7 @@ class FakeProvider:
                 "evidence": evidence if relevance == 3 else None,
             }
         elif kind in {"generator", "generator_reentry"}:
-            data = {"candidates": [
+            data = {"signal": {"relevance": 3, "headline": "constructive paths"}, "candidates": [
                 {"title": "typed workspace", "summary": "isolate context by schema", "dimension": "structure", "provenance": ["spotlight"]},
                 {"title": "dynamic activation", "summary": "activate capability on demand", "dimension": "cost", "provenance": ["dimension_map"]},
                 {"title": "topology probe", "summary": "inject remote graph neighbor", "dimension": "boundary", "provenance": ["ltm.topological"]},
@@ -98,7 +103,7 @@ class FakeProvider:
             candidates = workspace.get("think", {}).get("candidates", [])
             target = candidates[0]["title"] if candidates else "missing candidate"
             heartbeat = payload.get("phase_input", {}).get("heartbeat_instruction")
-            data = {"challenges": [{
+            data = {"signal": {"relevance": 3, "headline": "material boundary attack"}, "challenges": [{
                 "headline": "heartbeat premise attack" if heartbeat else "schema may overconstrain",
                 "target": target, "severity": "high",
                 "attack": "[heartbeat] hidden boundary may fail" if heartbeat else "fixed schemas can suppress novelty",
@@ -108,10 +113,12 @@ class FakeProvider:
             top_down = payload.get("phase_input", {}).get("top_down_override")
             signals = ([{
                 "pattern": "type_magnitude_conflation", "confidence": "medium",
+                "causal_kind": None,
                 "affected_component": "arbitration", "suggested_action": "delay absolute commitment",
                 "evidence": top_down,
             }, {
                 "pattern": "collider_detection_natural_nodes", "confidence": "high",
+                "causal_kind": "collider_detection_natural_nodes",
                 "affected_component": "novelty loss", "suggested_action": "validate converging causes",
                 "evidence": top_down,
             }] if top_down else [])
@@ -147,6 +154,8 @@ class FakeProvider:
             }}
         elif kind == "challenger_lateral":
             data = {"revised_challenges": None, "lateral_signal": None}
+        elif kind in {"retriever_lateral", "pattern_detector_lateral"}:
+            data = {"lateral_signal": None}
         elif kind == "causal_validator":
             data = {"graph": {
                 "nodes": ["schema rigidity", "novelty loss", "role collapse"],
@@ -168,6 +177,7 @@ class FakeProvider:
                 "W_t": {"title": "elastic typed boundary", "summary": "Use typed exchange boundaries without constraining private role search.", "source": "collision_spawn", "basis": "survived challenge and preserved novelty"},
                 "GVU_Fitness_Score": 0.85,
                 "dcm": {"status": "not_triggered", "reason": "claim remains conditional"},
+                "unresolved_tension": None,
             }
         elif kind == "grounder":
             catalog = workspace.get("grounding", {}).get("support_catalog", [])
@@ -202,12 +212,13 @@ class FakeProvider:
                     "reason": "reusable isolated-agent design principle",
                     "source_refs": list(dict.fromkeys(refs)),
                 } if winner.get("summary") else None,
+                "belief_revision": None,
             }
         elif kind == "reporter":
             winner = workspace.get("arbitration", {}).get("W_t", {})
             audit = workspace.get("grounding", {}).get("audit", {})
             evidence = workspace.get("evidence", {}).get("selected", [])
-            challenges = workspace.get("think", {}).get("challenges", [])
+            challenges = workspace.get("think", {}).get("challenges") or []
             caveats = [
                 f"[{challenge.get('severity', '')}] {challenge.get('attack', '')}"
                 for challenge in challenges[:2]

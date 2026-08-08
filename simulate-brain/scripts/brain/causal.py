@@ -10,7 +10,10 @@ CAUSAL_PATTERNS = {
 
 
 def has_causal_signal(patterns: dict[str, Any] | None) -> bool:
-    return any(item.get("pattern") in CAUSAL_PATTERNS for item in (patterns or {}).get("signals", []))
+    return any(
+        item.get("causal_kind") in CAUSAL_PATTERNS or item.get("pattern") in CAUSAL_PATTERNS
+        for item in (patterns or {}).get("signals", [])
+    )
 
 
 def validate_graph(graph: dict[str, Any]) -> dict[str, Any]:

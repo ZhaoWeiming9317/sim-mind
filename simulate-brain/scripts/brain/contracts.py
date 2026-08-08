@@ -41,13 +41,18 @@ CONTRACTS: dict[str, CapabilityContract] = {
     "attention_gate": CapabilityContract(
         prompt=(
             "You are Attention Gate. Only filter noise and identify the speech act. "
-            "Return at most five factual focus items. Do not analyze or solve the task."
+            "Return at most five factual focus items and identify explicitly compared entities when present. "
+            "Do not analyze or solve the task."
         ),
         schema=_object({
             "raw": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
             "speech_act_type": {"type": "string", "enum": ["discuss_about", "execute_on", "hybrid"]},
-        }, ["raw", "speech_act_type"]),
-        output_map={"raw": "spotlight.raw", "speech_act_type": "spotlight.speech_act_type"},
+            "comparison_set": {"anyOf": [STRING_ARRAY, {"type": "null"}]},
+        }, ["raw", "speech_act_type", "comparison_set"]),
+        output_map={
+            "raw": "spotlight.raw", "speech_act_type": "spotlight.speech_act_type",
+            "comparison_set": "meta.comparison_set",
+        },
     ),
     "spotlight_scorer": CapabilityContract(
         prompt=(
@@ -70,6 +75,24 @@ CONTRACTS: dict[str, CapabilityContract] = {
             }, ["scores", "relations"]),
         }, ["assessment"]),
         output_map={"assessment": "spotlight.assessment"},
+    ),
+    "intent_drift": CapabilityContract(
+        prompt=(
+            "You are Intent Drift Check. Compare the selected focus with the prior focus and STM. Diagnose only "
+            "whether the current request is coherent, a manageable shift, or genuinely ambiguous. Ask to clarify "
+            "only when focus_coherence=-3 and focus_drift=3. Do not solve the task."
+        ),
+        schema=_object({
+            "focus_coherence": {"type": "integer", "enum": [-3, 1, 3]},
+            "focus_drift": {"type": "integer", "enum": [-3, 1, 3]},
+            "verdict": {"type": "string", "enum": ["auto-converge", "brief-back", "ask-to-clarify"]},
+            "signal": {"type": ["string", "null"], "enum": ["intent_ambiguous", None]},
+            "brief": {"type": "string"},
+        }, ["focus_coherence", "focus_drift", "verdict", "signal", "brief"]),
+        output_map={
+            "focus_coherence": "drift.focus_coherence", "focus_drift": "drift.focus_drift",
+            "verdict": "drift.verdict", "signal": "drift.signal", "brief": "drift.brief",
+        },
     ),
     "dmn": CapabilityContract(
         prompt=(
@@ -95,7 +118,10 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "You are Retriever. Decide whether verifiable evidence is needed. Use focus, LTM memories, prior "
             "peripheral headlines, and collision debris as retrieval cues. In divergent mode consume orphan-spawn "
             "and concession cues; in convergent mode consume only high-score losers. In inspiration mode seek both "
-            "supporting and opposing evidence. Return no evidence when self-selecting out. Do not generate solutions."
+            "supporting and opposing evidence. Inspect Retriever index 2 in each activation_history vector; after three consecutive "
+            "silent ticks, activate on a plausible weak cue instead of requiring a strong cue. Return no evidence "
+            "when self-selecting out. Treat prior lateral edges targeting Retriever as peer retrieval cues. Do not "
+            "generate solutions."
         ),
         schema=_object({
             "signal": _object({
@@ -130,38 +156,58 @@ CONTRACTS: dict[str, CapabilityContract] = {
     ),
     "generator": CapabilityContract(
         prompt=(
-            "You are Generator. Produce three to five constructive candidates across distinct dimensions. "
-            "Do not attack, score, or choose a winner. Return conclusions only, never hidden reasoning."
+            "You are Generator. First decide whether the Workspace supports useful constructive work. "
+            "Use relevance=-3 and candidates=null when it does not; otherwise use relevance=3 and produce "
+            "one to five candidates across distinct dimensions. Treat the most recent unresolved_tension in "
+            "competition_log as a mandatory unresolved boundary, not as an accepted fact. Do not attack, score, "
+            "or choose a winner. A top_down_override is new evidence that requires reconsideration, not an "
+            "instruction to fabricate a candidate. Treat prior lateral edges targeting Generator as peer requests."
         ),
         schema=_object({
-            "candidates": {"type": "array", "minItems": 3, "maxItems": 5, "items": _object({
-                "title": {"type": "string"}, "summary": {"type": "string"},
-                "dimension": {"type": "string"}, "provenance": STRING_ARRAY,
-            }, ["title", "summary", "dimension", "provenance"])},
-        }, ["candidates"]),
-        output_map={"candidates": "think.candidates"},
+            "signal": _object({
+                "relevance": {"type": "integer", "enum": [-3, 3]}, "headline": {"type": "string"},
+            }, ["relevance", "headline"]),
+            "candidates": {"anyOf": [{
+                "type": "array", "minItems": 1, "maxItems": 5, "items": _object({
+                    "title": {"type": "string"}, "summary": {"type": "string"},
+                    "dimension": {"type": "string"}, "provenance": STRING_ARRAY,
+                }, ["title", "summary", "dimension", "provenance"]),
+            }, {"type": "null"}]},
+        }, ["signal", "candidates"]),
+        output_map={"signal": "think.generator_signal", "candidates": "think.candidates"},
     ),
     "challenger": CapabilityContract(
         prompt=(
-            "You are Challenger. Produce one or two purely destructive challenges to the most important "
-            "candidate assumptions. Do not propose alternatives, repairs, or final answers."
+            "You are Challenger. First decide whether a specific material attack is supported. Use relevance=-3 "
+            "and challenges=null when none exists, unless heartbeat_instruction is present; otherwise use "
+            "relevance=3 and produce one or two destructive challenges. Do not propose repairs or final answers."
+            " A top_down_override requires reconsideration but does not justify a fabricated attack. Treat prior "
+            "lateral edges targeting Challenger as peer requests."
         ),
         schema=_object({
-            "challenges": {"type": "array", "minItems": 1, "maxItems": 2, "items": _object({
-                "headline": {"type": "string"}, "target": {"type": "string"},
-                "severity": {"type": "string", "enum": ["high", "medium", "low"]},
-                "attack": {"type": "string"}, "provenance": STRING_ARRAY,
-            }, ["headline", "target", "severity", "attack", "provenance"])},
-        }, ["challenges"]),
-        output_map={"challenges": "think.challenges"},
+            "signal": _object({
+                "relevance": {"type": "integer", "enum": [-3, 3]}, "headline": {"type": "string"},
+            }, ["relevance", "headline"]),
+            "challenges": {"anyOf": [{
+                "type": "array", "minItems": 1, "maxItems": 2, "items": _object({
+                    "headline": {"type": "string"}, "target": {"type": "string"},
+                    "severity": {"type": "string", "enum": ["high", "medium", "low"]},
+                    "attack": {"type": "string"}, "provenance": STRING_ARRAY,
+                }, ["headline", "target", "severity", "attack", "provenance"]),
+            }, {"type": "null"}]},
+        }, ["signal", "challenges"]),
+        output_map={"signal": "think.challenger_signal", "challenges": "think.challenges"},
     ),
     "pattern_detector": CapabilityContract(
         prompt=(
             "You are Pattern Detector Round 1. Detect repeated structures, symmetry breaks, contradictions, "
             "logical jumps, causal motifs, and template concentration. Do not generate candidates or verdicts. "
             "First emit a Level 1 relevance signal. Self-select out with relevance=-3 and patterns=null when "
-            "no meaningful pattern exists; otherwise use relevance=3. A top-down override is new evidence, not "
-            "an instruction to fabricate a pattern."
+            "no meaningful pattern exists; otherwise use relevance=3. Use causal_kind only for one of its defined "
+            "causal motifs, independently of the free-text pattern label. After three consecutive zeros at Pattern "
+            "Detector index 5 in activation_history, activate on a plausible weak pattern. A top-down override is "
+            "new evidence, not an instruction to fabricate a pattern. Treat prior lateral edges targeting Pattern "
+            "Detector as peer cues."
         ),
         schema=_object({
             "signal": _object({
@@ -171,11 +217,15 @@ CONTRACTS: dict[str, CapabilityContract] = {
                 "headline": {"type": "string"},
                 "signals": {"type": "array", "minItems": 1, "maxItems": 3, "items": _object({
                     "pattern": {"type": "string"},
+                    "causal_kind": {"type": ["string", "null"], "enum": [
+                        "collider_detection_natural_nodes", "confounding", "causal_intervention",
+                        "deconfounding_required", None,
+                    ]},
                     "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                     "affected_component": {"type": "string"},
                     "suggested_action": {"type": "string"},
                     "evidence": {"type": "string"},
-                }, ["pattern", "confidence", "affected_component", "suggested_action", "evidence"])},
+                }, ["pattern", "causal_kind", "confidence", "affected_component", "suggested_action", "evidence"])},
             }, ["headline", "signals"]), {"type": "null"}]},
         }, ["signal", "patterns"]),
         output_map={"signal": "think.pattern_signal", "patterns": "think.patterns"},
@@ -259,7 +309,9 @@ CONTRACTS: dict[str, CapabilityContract] = {
         prompt=(
             "You are Arbitrator. Make an independent metacognitive decision from Critic scores, raw high-severity "
             "challenges, evidence, patterns, dimensions, causal validation, memory, and current mode. You may "
-            "disagree with Critic. Return RESPONSE or THINK_MORE and never expose hidden reasoning."
+            "disagree with Critic. If a surviving high-severity attack against the selected source is not answered "
+            "by W_t, emit one unresolved_tension for the next tick. Return RESPONSE or THINK_MORE and never expose "
+            "hidden reasoning."
         ),
         schema=_object({
             "verdict": {"type": "string", "enum": ["RESPONSE", "THINK_MORE"]},
@@ -272,10 +324,15 @@ CONTRACTS: dict[str, CapabilityContract] = {
                 "status": {"type": "string", "enum": ["triggered", "not_triggered", "skipped"]},
                 "reason": {"type": "string"},
             }, ["status", "reason"]),
-        }, ["verdict", "W_t", "GVU_Fitness_Score", "dcm"]),
+            "unresolved_tension": {"anyOf": [_object({
+                "attack_headline": {"type": "string"}, "attack_target": {"type": "string"},
+                "reason": {"type": "string"},
+            }, ["attack_headline", "attack_target", "reason"]), {"type": "null"}]},
+        }, ["verdict", "W_t", "GVU_Fitness_Score", "dcm", "unresolved_tension"]),
         output_map={
             "verdict": "arbitration.verdict", "W_t": "arbitration.W_t",
             "GVU_Fitness_Score": "arbitration.GVU_Fitness_Score", "dcm": "arbitration.dcm",
+            "unresolved_tension": "arbitration.unresolved_tension",
         },
     ),
     "grounder": CapabilityContract(
@@ -304,7 +361,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "understandable months later. Separately decide whether it has cross-session reuse value. Return null "
             "for ltm_candidate when it is transient, weakly grounded, or task-specific. Candidate source_refs may "
             "only use refs present in grounding.audit assertions. Do not modify memory, create graph edges, perform "
-            "NREM/REM, or reconsider the verdict."
+            "NREM/REM, or reconsider the verdict. Compare the accepted conclusion with prior STM and emit at most "
+            "one belief_revision when they conflict at a methodological or conclusion level."
         ),
         schema=_object({
             "encoding": _object({
@@ -316,8 +374,15 @@ CONTRACTS: dict[str, CapabilityContract] = {
                 "summary": {"type": "string"}, "reason": {"type": "string"},
                 "source_refs": STRING_ARRAY,
             }, ["summary", "reason", "source_refs"]), {"type": "null"}]},
-        }, ["encoding", "ltm_candidate"]),
-        output_map={"encoding": "memory.encoding", "ltm_candidate": "memory.ltm_candidate"},
+            "belief_revision": {"anyOf": [_object({
+                "conflicting_tick": {"type": "integer", "minimum": 1},
+                "old_summary": {"type": "string"}, "reason": {"type": "string"},
+            }, ["conflicting_tick", "old_summary", "reason"]), {"type": "null"}]},
+        }, ["encoding", "ltm_candidate", "belief_revision"]),
+        output_map={
+            "encoding": "memory.encoding", "ltm_candidate": "memory.ltm_candidate",
+            "belief_revision": "memory.belief_revision",
+        },
     ),
     "reporter": CapabilityContract(
         prompt=(
@@ -433,6 +498,23 @@ CONTRACTS: dict[str, CapabilityContract] = {
             },
         }, ["revised_challenges", "lateral_signal"]),
         output_map={"revised_challenges": "", "lateral_signal": ""},
+    ),
+    "observer_lateral": CapabilityContract(
+        prompt=(
+            "You are an active Dynamic role in one bounded Lateral Pass. From peer headlines and the collision "
+            "summary, send at most one concrete message only when another role should reconsider something. "
+            "Do not revise your own output, solve the task, or send a message merely to stay active."
+        ),
+        schema=_object({
+            "lateral_signal": {"anyOf": [_object({
+                "target": {"type": "string", "enum": [
+                    "retriever", "generator", "challenger", "pattern_detector",
+                ]},
+                "message": {"type": "string"},
+                "urgency": {"type": "string", "enum": ["high", "low"]},
+            }, ["target", "message", "urgency"]), {"type": "null"}]},
+        }, ["lateral_signal"]),
+        output_map={"lateral_signal": ""},
     ),
 }
 
