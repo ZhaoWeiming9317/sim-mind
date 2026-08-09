@@ -64,6 +64,7 @@ class FakeProvider:
             data = {"dimension_map": {"attractor": "structure", "dimensions": [
                 {"name": "structure", "description": "component relations", "gravity": "primary"},
                 {"name": "boundary", "description": "failure conditions", "gravity": "hidden"},
+                {"name": "cost", "description": "resource and call budget", "gravity": "secondary"},
             ]}}
         elif kind == "dmn":
             peripheral = workspace.get("spotlight", {}).get("peripheral", [])
@@ -136,11 +137,6 @@ class FakeProvider:
                 "signal": {"relevance": 3 if signals else -3, "headline": "boundary tension"},
                 "patterns": {"headline": "boundary tension", "signals": signals} if signals else None,
             }
-        elif kind == "pd_coverage":
-            data = {"dimension_coverage": {
-                "covered": [{"dimension": "structure", "agents": ["Generator", "Challenger"]}],
-                "uncovered": ["boundary"], "coverage_ratio": "1/2",
-            }}
         elif kind == "pd_fusion":
             data = {"fusion_assessment": {
                 "fusion_detected": True,
@@ -224,28 +220,6 @@ class FakeProvider:
                 } if winner.get("summary") else None,
                 "belief_revision": None,
             }
-        elif kind == "reporter":
-            winner = workspace.get("arbitration", {}).get("W_t", {})
-            audit = workspace.get("grounding", {}).get("audit", {})
-            evidence = workspace.get("evidence", {}).get("selected", [])
-            challenges = workspace.get("think", {}).get("challenges") or []
-            caveats = [
-                f"[{challenge.get('severity', '')}] {challenge.get('attack', '')}"
-                for challenge in challenges[:2]
-            ]
-            data = {"report": {
-                "title": winner.get("title", ""),
-                "summary": winner.get("summary", ""),
-                "sections": [{
-                    "heading": "核心发现",
-                    "content": winner.get("basis", ""),
-                }],
-                "caveats": caveats,
-                "evidence_notes": [
-                    f"{item.get('source', '')}: {item.get('finding', '')}"
-                    for item in evidence[:3]
-                ],
-            }}
         elif kind == "review":
             draft = payload["draft"]
             data = {

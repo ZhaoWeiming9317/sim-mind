@@ -122,12 +122,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.mode != "adaptive-isolated":
             print("host provider currently requires --mode adaptive-isolated", file=sys.stderr)
             return 2
-        budget = args.max_model_calls if args.max_model_calls is not None else 28
+        budget = args.max_model_calls if args.max_model_calls is not None else 26
         _print(start_host_run(store, query, args.session, budget, args.memory_seed_id))
         return 0
     provider = FakeProvider()
     if args.mode == "adaptive-isolated":
-        budget = args.max_model_calls if args.max_model_calls is not None else 28
+        budget = args.max_model_calls if args.max_model_calls is not None else 26
         result = AdaptiveEngine(provider, store=store).run(
             query, args.session, memory_seed_ids=args.memory_seed_id, max_model_calls=budget,
         )

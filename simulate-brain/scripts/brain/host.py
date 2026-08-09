@@ -16,7 +16,7 @@ OWNER = "simulate-brain"
 
 
 def start_host_run(
-    store: BrainStore, query: str, session_id: str, max_model_calls: int = 28,
+    store: BrainStore, query: str, session_id: str, max_model_calls: int = 26,
     memory_seed_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     protocol = HostProtocol(store.path)

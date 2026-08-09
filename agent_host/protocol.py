@@ -8,6 +8,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 
+PROTOCOL_VERSION = 2
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -27,7 +30,8 @@ class HostProtocol:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS model_host_runs (
                     run_id TEXT PRIMARY KEY, owner TEXT NOT NULL, request_json TEXT NOT NULL,
-                    status TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                    status TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    protocol_version INTEGER NOT NULL DEFAULT 1
                 );
                 CREATE TABLE IF NOT EXISTS model_host_jobs (
                     job_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, seq INTEGER NOT NULL,
@@ -36,6 +40,11 @@ class HostProtocol:
                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(run_id, seq)
                 );
             """)
+            run_columns = {row["name"] for row in db.execute("PRAGMA table_info(model_host_runs)")}
+            if "protocol_version" not in run_columns:
+                db.execute(
+                    "ALTER TABLE model_host_runs ADD COLUMN protocol_version INTEGER NOT NULL DEFAULT 1"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path)
@@ -46,8 +55,11 @@ class HostProtocol:
         run_id, now = f"{prefix}-{uuid.uuid4().hex[:12]}", _now()
         with self._connect() as db:
             db.execute(
-                "INSERT INTO model_host_runs VALUES (?, ?, ?, 'running', NULL, ?, ?)",
-                (run_id, owner, json.dumps(request, ensure_ascii=False, sort_keys=True), now, now),
+                """INSERT INTO model_host_runs(
+                    run_id, owner, request_json, status, result_json, created_at, updated_at, protocol_version
+                ) VALUES (?, ?, ?, 'running', NULL, ?, ?, ?)""",
+                (run_id, owner, json.dumps(request, ensure_ascii=False, sort_keys=True), now, now,
+                 PROTOCOL_VERSION),
             )
         return run_id
 
@@ -61,6 +73,7 @@ class HostProtocol:
         return {
             "status": row["status"], "request": json.loads(row["request_json"]),
             "result": json.loads(row["result_json"]) if row["result_json"] else None,
+            "protocol_version": int(row["protocol_version"]),
         }
 
     def resolve(
@@ -85,6 +98,7 @@ class HostProtocol:
             "system": system, "payload": payload, "schema": schema,
             "dispatch": {
                 "mode": "fresh_isolated_subagent_required",
+                "protocol_version": PROTOCOL_VERSION,
                 "required_capabilities": self._required_capabilities(row["kind"]),
                 "instruction": (
                     "Main agent: do not perform this cognitive role yourself. Delegate system, payload, and "
@@ -148,6 +162,17 @@ def drive_run(
     record = protocol.load(run_id, owner)
     if record["status"] in {"completed", "failed"}:
         return {"status": record["status"], "run_id": run_id, "result": record["result"]}
+    if record["protocol_version"] != PROTOCOL_VERSION:
+        return {
+            "status": "failed", "run_id": run_id,
+            "result": {
+                "status": "failed",
+                "error": (
+                    f"host protocol version mismatch: run={record['protocol_version']} "
+                    f"runtime={PROTOCOL_VERSION}; start a new run"
+                ),
+            },
+        }
     try:
         result = execute(record["request"], ReplayProvider(protocol, run_id, result_factory))
     except PendingModelJob as pending:

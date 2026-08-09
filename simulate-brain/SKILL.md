@@ -18,9 +18,9 @@ Use the deterministic runner instead of manually role-playing agents in one shar
 2. The default mode is `adaptive-isolated`; use `--mode minimal` only as the single-agent comparison control.
 3. The default `host` provider has no model SDK or API-key dependency. When the command returns `status=waiting`, obey `job.dispatch`: the main agent must pass `job.system`, `job.payload`, `job.schema`, and `job.dispatch.required_capabilities` to a fresh isolated subagent, confirm that the subagent has those capabilities, then submit only that subagent's JSON with `submit --run-id <run> --job-id <job> --result-file <json>`. Retriever jobs require native external retrieval; never substitute model memory or an invented citation. Repeat with the returned job until completion. If a required capability or isolated subagent is unavailable, report that full mode is unsupported; never let the main agent synthesize or merge a role response. Use `--provider fake` only for smoke tests.
 4. In `minimal` mode, add `--review always` for high-stakes checking or `--review never` when latency matters more than critique. Pass `--max-model-calls 1` to enforce its single-call budget.
-   The adaptive default hard limit is 28 calls; selected-out roles and their dependent collision, lateral, causal, drift, and re-entry branches consume no further calls. Override it explicitly for experiments.
+   The adaptive default hard limit is 26 calls; selected-out roles and their dependent collision, lateral, causal, drift, and re-entry branches consume no further calls. Override it explicitly for experiments.
 5. Use `--input -` for stdin or `--input-file <path>` to avoid shell quoting problems.
-6. Read the final answer from `output.final`; the Reporter role assembles `output.report` — a human-readable markdown report (plain-language conclusion, evidence notes, and surviving caveats) emitted before the answer leaves the system. Use `--json` for the complete run record.
+6. Read the final answer from `output.final`; deterministic formatting assembles `output.report` from Arbitrator, Grounder, Evidence, Collision, and Challenger artifacts without another model call. Use `--json` for the complete run record.
 
 ## Inspect state
 
@@ -38,7 +38,7 @@ Inspect pending offline consolidation inputs with `sleep-inputs [--session <sess
 - Preserve Generator, Challenger, Pattern Detector, Critic, Arbitrator, Retriever, DMN, Causal Validator, and Grounder boundaries.
 - Treat Retriever and Pattern Detector output as Level 1 signal plus `response|null`; selected-out roles must not leak placeholder content into downstream phases. Route retrieved evidence through the isolated Evidence Scorer before deterministic capacity gating; direct evidence-vs-STM contradiction becomes a Generator collision anchor.
 - Let Generator and Challenger also return `response|null`; skip Collision and role-specific lateral work when either is absent. Let the Registry drive the broadcast set.
-- Keep collision, lateral passes, bounded re-entry, dual topology, and next-tick grounding feedback observable. When mechanical grounding falls below 0.6, append a non-blocking evidence probe to the response and preserve its unsupported/omitted targets for the next Challenger tick.
+- Keep collision, event-triggered lateral passes, bounded re-entry, dual topology, and next-tick grounding feedback observable. Run lateral work only after collision activity, evidence-vs-belief conflict, a high-confidence pattern, or intent ambiguity; persist the trigger reasons. When mechanical grounding falls below 0.6, append a non-blocking evidence probe to the response and preserve its unsupported/omitted targets for the next Challenger tick.
 - Let Memory Encoder create story and optional LTM candidates; let Python validate grounding refs and publish the sleep outbox, never LTM graph mutations.
 - Never edit or import from `../simulate-brain-proto`; it is the comparison baseline.
 

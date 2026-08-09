@@ -9,7 +9,7 @@ from pathlib import Path
 from brain import AdaptiveEngine, BrainStore, FakeProvider
 from brain.providers import GenerationResult
 from brain.topology import MemoryConstellation, MemoryEdge, MemoryNode
-from brain.host import start_host_run, submit_host_result
+from brain.host import resume_host_run, start_host_run, submit_host_result
 
 
 class AdaptiveEngineTests(unittest.TestCase):
@@ -199,7 +199,7 @@ class AdaptiveEngineTests(unittest.TestCase):
                     return GenerationResult({
                         "signal": {"relevance": 3, "headline": "dynamic pattern"},
                         "patterns": {"headline": "dynamic pattern", "signals": [{
-                            "pattern": "weak recurrence", "causal_kind": None, "confidence": "medium",
+                            "pattern": "weak recurrence", "causal_kind": None, "confidence": "high",
                             "affected_component": "frame", "suggested_action": "inspect recurrence",
                             "evidence": "repeated boundary",
                         }]},
@@ -254,6 +254,7 @@ class AdaptiveEngineTests(unittest.TestCase):
             executor = FakeProvider()
             state = start_host_run(store, "host-neutral cognition", "host-session")
             self.assertEqual(state["job"]["dispatch"]["mode"], "fresh_isolated_subagent_required")
+            self.assertEqual(state["job"]["dispatch"]["protocol_version"], 2)
             seen_jobs = []
             while state["status"] == "waiting":
                 job = state["job"]
@@ -266,15 +267,28 @@ class AdaptiveEngineTests(unittest.TestCase):
                 state = submit_host_result(store, state["run_id"], job["job_id"], generated.data)
             self.assertEqual(state["status"], "completed")
             self.assertEqual(state["result"]["verdict"], "RESPONSE")
-            self.assertEqual(len(seen_jobs), 21)
+            self.assertEqual(len(seen_jobs), 19)
             self.assertEqual(len(seen_jobs), len(set(seen_jobs)))
             self.assertEqual(len(store.list_sleep_inputs("host-session")), 1)
 
+    def test_old_pending_host_run_fails_with_explicit_protocol_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            state = start_host_run(store, "versioned cognition", "version-session")
+            with sqlite3.connect(store.path) as db:
+                db.execute(
+                    "UPDATE model_host_runs SET protocol_version=1 WHERE run_id=?",
+                    (state["run_id"],),
+                )
+            resumed = resume_host_run(store, state["run_id"])
+        self.assertEqual(resumed["status"], "failed")
+        self.assertIn("protocol version mismatch", resumed["result"]["error"])
+
     def test_complete_isolated_tick_produces_collision_spawn(self) -> None:
-        result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=21)
+        result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=19)
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.verdict, "RESPONSE")
-        self.assertEqual(result.model_calls, 21)
+        self.assertEqual(result.model_calls, 19)
         self.assertEqual(result.workspace["signals"]["collision_intensity"], 2)
         self.assertEqual(result.workspace["state"]["entropy"]["current_mode"], "divergent")
         self.assertTrue(any(
@@ -471,6 +485,31 @@ class AdaptiveEngineTests(unittest.TestCase):
             self.assertEqual(state["working_memory"]["prev_lateral_edges"][0]["target"], "pattern_detector")
             self.assertEqual(state["working_memory"]["activation_history"][0]["vector"], result.workspace["signals"]["activation_vector"])
 
+    def test_lateral_jobs_skip_when_no_structural_event_occurs(self) -> None:
+        class QuietCollisionProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.kinds = []
+
+            def generate(self, system, payload, schema=None):
+                self.kinds.append(payload.get("kind"))
+                result = super().generate(system, payload, schema)
+                if payload.get("kind") == "generator_collision":
+                    result.data.clear()
+                    result.data.update({"concessions": [], "rebuttals": [], "spawns": []})
+                if payload.get("kind") == "challenger_collision":
+                    result.data.clear()
+                    result.data.update({"coverage_map": [], "supplemental_attacks": [], "spawns": []})
+                if payload.get("kind") == "critic":
+                    result.data["collision_raw"]["productive_collision"] = 0
+                return result
+
+        provider = QuietCollisionProvider()
+        result = AdaptiveEngine(provider).run("stable bounded analysis")
+        self.assertEqual(result.model_calls, 14)
+        self.assertEqual(result.workspace["signals"]["lateral_trigger_reasons"], [])
+        self.assertFalse(any(kind and kind.endswith("_lateral") for kind in provider.kinds))
+
     def test_critic_reentry_runs_once(self) -> None:
         class ReentryFake(FakeProvider):
             def __init__(self):
@@ -486,13 +525,47 @@ class AdaptiveEngineTests(unittest.TestCase):
                 return result
 
         provider = ReentryFake()
-        result = AdaptiveEngine(provider).run("force critic reentry", max_model_calls=24)
+        result = AdaptiveEngine(provider).run("force critic reentry", max_model_calls=22)
         self.assertEqual(result.status, "completed")
         self.assertEqual(provider.critic_calls, 2)
-        self.assertEqual(result.model_calls, 24)
+        self.assertEqual(result.model_calls, 22)
         self.assertTrue(result.workspace["think"]["re_entry_signal"]["completed"])
         reentry_edges = [edge for edge in result.cognitive_topology if edge["edge_type"] == "reentry"]
         self.assertEqual({edge["target"] for edge in reentry_edges}, {"generator", "challenger"})
+
+    def test_repeated_template_reentry_is_cooled_down_across_ticks(self) -> None:
+        class TemplateProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.kinds = []
+
+            def generate(self, system, payload, schema=None):
+                self.kinds.append(payload.get("kind"))
+                if payload.get("kind") == "pattern_detector":
+                    return GenerationResult({
+                        "signal": {"relevance": 3, "headline": "same template"},
+                        "patterns": {"headline": "same template", "signals": [{
+                            "pattern": "template_concentration", "causal_kind": None,
+                            "confidence": "high", "affected_component": "generator",
+                            "suggested_action": "vary structure", "evidence": "same repeated frame",
+                        }]},
+                    })
+                return super().generate(system, payload, schema)
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            provider = TemplateProvider()
+            engine = AdaptiveEngine(provider, store=store)
+            first = engine.run("inspect repeated frame", "cooldown")
+            split = len(provider.kinds)
+            second = engine.run("inspect repeated frame again", "cooldown")
+        self.assertTrue(first.workspace["think"]["re_entry_signal"]["triggered"])
+        self.assertFalse(second.workspace["think"]["re_entry_signal"]["triggered"])
+        self.assertEqual(
+            second.workspace["think"]["re_entry_signal"]["suppression_reason"],
+            "cooldown_same_signal",
+        )
+        self.assertNotIn("generator_reentry", provider.kinds[split:])
 
     def test_grounding_failures_reach_next_tick_challenger_only(self) -> None:
         class CapturingFake(FakeProvider):

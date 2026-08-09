@@ -16,11 +16,11 @@ Reimplement the prototype without collapsing its cognitive mechanisms. Simplify 
 | Evidence competition | Retrieved items are independently scored for current-focus relevance and direct contradiction with STM | Use an isolated Evidence Scorer, then deterministic capacity buckets and evidence-vs-belief collision routing |
 | Generator/Challenger collision | Constructive and destructive views are independently produced before direct collision | Run isolated Round 1, then exchange only complete structured outputs in Collision Round |
 | Emergent spawn | A collision may create a candidate not reducible to either initial side | Preserve collision spawns, provenance, concession verification, and orphan carry-forward |
-| Pattern Detector phases | Problem dimensions, observed patterns, coverage, and fusion are different operations | Preserve Phase 0, Round 1, Phase 1.5, and Phase 1.5b as separate calls/rules |
+| Pattern Detector phases | Problem dimensions, observed patterns, coverage, and fusion are different operations | Preserve semantic Phase 0, Round 1, and Fusion calls; compute Phase 1.5 mechanically from exact dimension names and challenge targets |
 | Critic independence | Critic selects its own comparison set and provides diagnostic scores, not the final decision | Pass full battlefield artifacts within capacity; keep scoring separate from arbitration |
 | Arbitrator independence | Arbitrator may disagree with Critic and must inspect high-severity challenges directly | Give Arbitrator an independent Workspace projection and preserve RESPONSE/THINK_MORE/DCM |
 | Dynamic self-selection | Dynamic capabilities receive broadcasts and decide whether to activate | Preserve Level 1 signal, null response, activation vector, and top-down reactivation |
-| Lateral causality | Agent signals can alter another agent within or across ticks | Preserve bounded lateral signals, reactivation, and previous-lateral-edge carry-forward |
+| Lateral causality | Agent signals can alter another agent within or across ticks | Preserve bounded lateral signals, reactivation, and carry-forward, but dispatch lateral jobs only after an observable collision, evidence conflict, high-confidence pattern, or intent ambiguity |
 | Collision lifecycle | Divergent/convergent mode reflects whether ideas are still changing | Bound and apply Critic's productive-collision count over the verified battlefield; keep cold/active FSM |
 | Re-entry | Evaluation can causally alter later generation and challenge behavior | Preserve bounded Critic back-edge and adversarial cross-tick coalitions |
 | Grounding | Unsupported or omitted assertions become future adversarial material | Preserve mechanical pointer checks, critical contradiction omission scans, a non-blocking probe below 0.6 grounding, and next-tick Challenger attacks |
@@ -73,6 +73,7 @@ These changes preserve behavior while reducing code complexity:
 - Trigger Causal Validator only from causal PD signals.
 - Trigger Critic re-entry at most once.
 - Trigger DMN only in convergent mode.
+- Compute dimension coverage mechanically; unknown dimensions or targets remain explicitly unresolved rather than being guessed by another model.
 - Degrade gracefully when sleep-cycle bridges have no data.
 
 Do not save calls by asking one role to impersonate another.

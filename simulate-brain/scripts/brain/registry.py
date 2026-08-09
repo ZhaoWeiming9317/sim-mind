@@ -87,11 +87,6 @@ CAPABILITIES: dict[str, Capability] = {
          "state.activation_history"),
         ("think.pattern_signal", "think.patterns"), "broadcast+self_select",
     ),
-    "pd_coverage": Capability(
-        "pd_coverage", "post_broadcast", Pool.PRE_BROADCAST,
-        ("think.dimension_map", "think.candidates", "think.challenges"),
-        ("think.dimension_coverage",), "dimension_map+generator",
-    ),
     "pd_fusion": Capability(
         "pd_fusion", "post_collision", Pool.PRE_BROADCAST,
         ("think.dimension_map", "think.collision_log"), ("think.fusion_assessment",), "collision_spawns",
@@ -127,13 +122,6 @@ CAPABILITIES: dict[str, Capability] = {
         ("input.user_query", "arbitration.W_t", "arbitration.GVU_Fitness_Score",
          "evidence.selected", "grounding.audit", "think.collision_log", "state.entropy", "state.stm"),
         ("memory.encoding", "memory.ltm_candidate", "memory.belief_revision"), "verdict=RESPONSE",
-    ),
-    "reporter": Capability(
-        "reporter", "post_response", Pool.CHAIN,
-        ("input.user_query", "arbitration.W_t", "arbitration.GVU_Fitness_Score",
-         "evidence.selected", "grounding.audit", "think.candidates", "think.challenges",
-         "drift.verdict", "drift.brief"),
-        ("report.raw",), "verdict=RESPONSE",
     ),
 }
 

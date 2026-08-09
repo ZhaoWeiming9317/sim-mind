@@ -11,6 +11,7 @@ from agent_host import PendingModelJob
 from .collision import merge_collision
 from .causal import apply_fusion, has_causal_signal, validate_graph
 from .competition import apply_spotlight_competition
+from .coverage import compute_dimension_coverage
 from .contracts import contract
 from .dispatcher import IsolatedDispatcher
 from .evidence import gate_evidence
@@ -22,7 +23,7 @@ from .gating import HEARTBEAT_INSTRUCTION, apply_skip_update, heartbeat_active
 from .dynamic import validate_intent_drift, validate_self_selection
 from .bridge import prepare_ltm_candidate, sleep_input, story_entry
 from .lifecycle import LifecycleState, advance_lifecycle
-from .lateral import reactivation_targets, select_signals
+from .lateral import lateral_trigger_reasons, reactivation_targets, select_signals
 from .providers import ModelProvider
 from .registry import capabilities_for_phase
 from .reentry import critic_reentry_decision, reentry_inputs
@@ -67,7 +68,7 @@ class AdaptiveEngine:
         session_id: str = "default",
         lifecycle: LifecycleState | None = None,
         memory_seed_ids: list[str] | None = None,
-        max_model_calls: int = 28,
+        max_model_calls: int = 26,
     ) -> AdaptiveResult:
         workspace = Workspace()
         topology = CognitiveTopology()
@@ -269,7 +270,11 @@ class AdaptiveEngine:
                     {"count": len(structural_bypass)},
                 ))
             if generator_active:
-                spend(dispatcher.execute("pd_coverage", contract("pd_coverage"), workspace, tick=tick))
+                workspace.write("think.dimension_coverage", compute_dimension_coverage(
+                    workspace.read("think.dimension_map", {}),
+                    workspace.read("think.candidates", []) or [],
+                    workspace.read("think.challenges", []) or [],
+                ))
             else:
                 workspace.write("think.dimension_coverage", None)
 
@@ -315,8 +320,14 @@ class AdaptiveEngine:
                 workspace.write("think.collision_log", {})
                 workspace.write("signals.collision_intensity", 0)
 
+            lateral_reasons = lateral_trigger_reasons(
+                int(workspace.read("signals.collision_intensity", 0)),
+                workspace.read("evidence.collision_pair"), workspace.read("think.patterns"),
+                workspace.read("drift.signal"),
+            )
+            workspace.write("signals.lateral_trigger_reasons", lateral_reasons)
             lateral_outputs = []
-            if activation["generator"]:
+            if lateral_reasons and activation["generator"]:
                 output, call_usage = dispatcher.execute_transient(
                     "generator", contract("generator_lateral"), workspace,
                     {"peer_headlines": {
@@ -330,7 +341,7 @@ class AdaptiveEngine:
                 lateral_outputs.append(("generator", output))
                 if output.get("revised_candidates") is not None:
                     workspace.write("think.candidates", output["revised_candidates"])
-            if activation["challenger"]:
+            if lateral_reasons and activation["challenger"]:
                 output, call_usage = dispatcher.execute_transient(
                     "challenger", contract("challenger_lateral"), workspace,
                     {"peer_headlines": {
@@ -348,7 +359,7 @@ class AdaptiveEngine:
                 ("retriever", activation["retriever"]),
                 ("pattern_detector", activation["pattern_detector"]),
             ):
-                if not active:
+                if not lateral_reasons or not active:
                     continue
                 output, call_usage = dispatcher.execute_transient(
                     source, contract("observer_lateral"), workspace,
@@ -425,7 +436,11 @@ class AdaptiveEngine:
                 }))
             workspace.write("lateral.reactivations", reactivations)
             if activation["generator"] and workspace.read("think.dimension_coverage") is None:
-                spend(dispatcher.execute("pd_coverage", contract("pd_coverage"), workspace, tick=tick))
+                workspace.write("think.dimension_coverage", compute_dimension_coverage(
+                    workspace.read("think.dimension_map", {}),
+                    workspace.read("think.candidates", []) or [],
+                    workspace.read("think.challenges", []) or [],
+                ))
 
             activation_vector = [
                 1, 1 if workspace.read("think.dmn_injection") else 0,
@@ -451,9 +466,15 @@ class AdaptiveEngine:
             reentry = critic_reentry_decision(
                 workspace.read("critic.stats", {}), workspace.read("critic.scores", []),
                 workspace.read("think.patterns") or {},
+                workspace.read("state.competition_log", []),
             )
             workspace.write("think.re_entry_signal", {
                 "triggered": reentry.triggered, "trigger_type": reentry.trigger_type,
+                "signature": reentry.signature, "suppression_reason": reentry.suppression_reason,
+            })
+            workspace.write("spotlight.competition_log.critic_reentry", {
+                "triggered": reentry.triggered, "trigger_type": reentry.trigger_type,
+                "signature": reentry.signature, "suppression_reason": reentry.suppression_reason,
             })
             if reentry.triggered:
                 generator_input, challenger_input = reentry_inputs(
@@ -545,9 +566,11 @@ class AdaptiveEngine:
                     workspace.read("memory.encoding", {}),
                 )
                 workspace.write("memory.story_entry", story)
-                spend(dispatcher.execute("reporter", contract("reporter"), workspace, tick=tick))
                 report_text = format_report(
-                    workspace.read("report.raw", {}), grounding_audit, verdict,
+                    winner, grounding_audit,
+                    workspace.read("evidence.selected", []),
+                    workspace.read("think.challenges", []) or [],
+                    workspace.read("think.collision_log", {}),
                     bool(workspace.read("signals.convergent_streak_warning", False)),
                     workspace.read("drift.brief", "")
                     if workspace.read("drift.verdict") == "brief-back" else "",

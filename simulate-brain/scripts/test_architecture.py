@@ -5,13 +5,14 @@ import unittest
 from brain.contracts import contract
 from brain.collision import merge_collision
 from brain.competition import apply_spotlight_competition
+from brain.coverage import compute_dimension_coverage
 from brain.dispatcher import CapabilityContractError, IsolatedDispatcher
 from brain.providers import GenerationResult
 from brain.registry import capability, capabilities_for_phase
 from brain.topology import CognitiveEdge, CognitiveTopology, MemoryConstellation, MemoryEdge, MemoryNode
 from brain.workspace import Workspace
 from brain.lifecycle import LifecycleState, advance_lifecycle
-from brain.lateral import reactivation_targets, select_signals
+from brain.lateral import lateral_trigger_reasons, reactivation_targets, select_signals
 from brain.reentry import critic_reentry_decision
 from brain.grounding import audit_grounding
 from brain.gating import heartbeat_active
@@ -299,7 +300,29 @@ class SpotlightCompetitionTests(unittest.TestCase):
         self.assertEqual(result.discarded[0]["item"], "noise")
 
 
+class DimensionCoverageTests(unittest.TestCase):
+    def test_exact_dimensions_and_targets_are_mapped_without_model_call(self) -> None:
+        result = compute_dimension_coverage(
+            {"dimensions": [{"name": "structure"}, {"name": "risk"}]},
+            [{"title": "typed boundary", "dimension": "structure"}],
+            [{"target": "typed boundary"}, {"target": "unknown"}],
+        )
+        self.assertEqual(result["coverage_ratio"], "1/2")
+        self.assertEqual(result["covered"][0]["agents"], ["Challenger", "Generator"])
+        self.assertEqual(result["uncovered"], ["risk"])
+        self.assertEqual(result["unresolved"][0]["reason"], "unknown_target")
+
+
 class LateralBudgetTests(unittest.TestCase):
+    def test_lateral_requires_a_structural_event(self) -> None:
+        self.assertEqual(lateral_trigger_reasons(0, None, None, None), [])
+        self.assertEqual(
+            lateral_trigger_reasons(0, None, {
+                "signals": [{"confidence": "high"}],
+            }, None),
+            ["high_confidence_pattern"],
+        )
+
     def test_convergent_budget_limits_signals_and_reactivation(self) -> None:
         outputs = [
             (f"source-{index}", {"lateral_signal": {
@@ -322,9 +345,17 @@ class LateralBudgetTests(unittest.TestCase):
 
 class ReentryTriggerTests(unittest.TestCase):
     def test_template_concentration_triggers(self) -> None:
-        decision = critic_reentry_decision({}, [], {"signals": [{"pattern": "template_concentration"}]})
+        pattern = {"pattern": "template_concentration", "affected_component": "generator", "evidence": "same", "suggested_action": "vary"}
+        decision = critic_reentry_decision({}, [], {"signals": [pattern]})
         self.assertTrue(decision.triggered)
         self.assertEqual(decision.trigger_type, "template_concentration")
+        suppressed = critic_reentry_decision({}, [], {"signals": [pattern]}, [{
+            "critic_reentry": {
+                "trigger_type": "template_concentration", "signature": decision.signature,
+            },
+        }])
+        self.assertFalse(suppressed.triggered)
+        self.assertEqual(suppressed.suppression_reason, "cooldown_same_signal")
 
     def test_stable_scores_do_not_trigger(self) -> None:
         decision = critic_reentry_decision(

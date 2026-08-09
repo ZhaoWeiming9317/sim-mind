@@ -4,41 +4,52 @@ from typing import Any
 
 
 def format_report(
-    raw: dict[str, Any] | None, audit: dict[str, Any] | None, verdict: str | None,
+    winner: dict[str, Any], audit: dict[str, Any] | None,
+    evidence: list[dict[str, Any]], challenges: list[dict[str, Any]],
+    collision_log: dict[str, Any] | None = None,
     convergent_streak_warning: bool = False, drift_brief: str = "",
 ) -> str:
-    """Assemble the Reporter's structured output into a human-readable markdown report.
-
-    Deterministic assembly only: it joins role-owned content and mechanical audit
-    status; it never invents, rephrases, or judges any claim.
-    """
-    if not raw or not raw.get("summary"):
+    """Join role-owned artifacts without another semantic model pass."""
+    if not winner.get("summary"):
         return ""
     lines: list[str] = []
     if drift_brief.strip():
         lines.extend(["## 意图对齐", "", drift_brief.strip(), ""])
-    title = str(raw.get("title", "")).strip()
+    title = str(winner.get("title", "")).strip()
     if title:
         lines.append(f"# {title}")
         lines.append("")
-    lines.append(str(raw["summary"]))
-    for section in raw.get("sections", []):
-        heading = str(section.get("heading", "")).strip()
-        content = str(section.get("content", "")).strip()
-        if heading and content:
-            lines.append("")
-            lines.append(f"## {heading}")
-            lines.append("")
-            lines.append(content)
-    caveats = [str(item).strip() for item in raw.get("caveats", []) if str(item).strip()]
+    lines.append(str(winner["summary"]))
+    basis = str(winner.get("basis", "")).strip()
+    if basis:
+        lines.extend(["", "## 裁决依据", "", basis])
+    collision = collision_log or {}
+    collision_notes = [
+        str(item.get("specific_correction", "")).strip()
+        for item in collision.get("concessions", []) if item.get("specific_correction")
+    ] + [
+        str(item.get("rebuttal", "")).strip()
+        for item in collision.get("rebuttals", []) if item.get("rebuttal")
+    ] + [
+        str(item.get("text", "")).strip()
+        for item in collision.get("all_spawns", []) if item.get("text")
+    ]
+    if collision_notes:
+        lines.extend(["", "## 碰撞修正"])
+        lines.extend(f"- {item}" for item in collision_notes)
+    caveats = [
+        f"[{item.get('severity', '')}] {item.get('attack', '')}".strip()
+        for item in challenges if item.get("severity") == "high" and item.get("attack")
+    ][:3]
     if caveats:
         lines.append("")
         lines.append("## 限制与未决")
         for caveat in caveats:
             lines.append(f"- {caveat}")
     evidence_notes = [
-        str(item).strip() for item in raw.get("evidence_notes", []) if str(item).strip()
-    ]
+        f"{item.get('source', '')}: {item.get('finding', '')}".strip(": ")
+        for item in evidence if item.get("source") or item.get("finding")
+    ][:3]
     if evidence_notes:
         lines.append("")
         lines.append("## 证据与来源")

@@ -183,7 +183,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
         prompt=(
             "You are Generator. First decide whether the Workspace supports useful constructive work. "
             "Use relevance=-3 and candidates=null when it does not; otherwise use relevance=3 and produce "
-            "one to five candidates across distinct dimensions. Treat the most recent unresolved_tension in "
+            "one to five candidates across distinct dimensions. Every candidate dimension must exactly equal "
+            "a name from think.dimension_map; do not invent or paraphrase dimension names. Treat the most recent unresolved_tension in "
             "competition_log as a mandatory unresolved boundary, not as an accepted fact. Do not attack, score, "
             "or choose a winner. A top_down_override is new evidence that requires reconsideration, not an "
             "instruction to fabricate a candidate. Treat prior lateral edges targeting Generator as peer requests."
@@ -205,7 +206,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
         prompt=(
             "You are Challenger. First decide whether a specific material attack is supported. Use relevance=-3 "
             "and challenges=null when none exists, unless heartbeat_instruction is present; otherwise use "
-            "relevance=3 and produce one or two destructive challenges. Do not propose repairs or final answers."
+            "relevance=3 and produce one or two destructive challenges. target must exactly equal the title of "
+            "the attacked Generator candidate. Do not propose repairs or final answers."
             " A top_down_override requires reconsideration but does not justify a fabricated attack. Treat prior "
             "lateral edges targeting Challenger as peer requests. Treat state.grounding_unverified as mandatory "
             "next-tick adversarial material: unsupported assertions require an ablation attack, and omitted "
@@ -256,22 +258,6 @@ CONTRACTS: dict[str, CapabilityContract] = {
             }, ["headline", "signals"]), {"type": "null"}]},
         }, ["signal", "patterns"]),
         output_map={"signal": "think.pattern_signal", "patterns": "think.patterns"},
-    ),
-    "pd_coverage": CapabilityContract(
-        prompt=(
-            "You are Pattern Detector Phase 1.5. Map Generator candidates and Challenger attacks onto the "
-            "existing dimension map. Report coverage and blind spots only; create no new content."
-        ),
-        schema=_object({
-            "dimension_coverage": _object({
-                "covered": {"type": "array", "items": _object({
-                    "dimension": {"type": "string"}, "agents": STRING_ARRAY,
-                }, ["dimension", "agents"])},
-                "uncovered": STRING_ARRAY,
-                "coverage_ratio": {"type": "string"},
-            }, ["covered", "uncovered", "coverage_ratio"]),
-        }, ["dimension_coverage"]),
-        output_map={"dimension_coverage": "think.dimension_coverage"},
     ),
     "pd_fusion": CapabilityContract(
         prompt=(
@@ -410,29 +396,6 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "encoding": "memory.encoding", "ltm_candidate": "memory.ltm_candidate",
             "belief_revision": "memory.belief_revision",
         },
-    ),
-    "reporter": CapabilityContract(
-        prompt=(
-            "You are Reporter, the final output role. Convert the accepted conclusion (arbitration.W_t), its "
-            "grounded assertions (grounding.audit), supporting evidence, and the surviving high-severity "
-            "challenges into one human-readable report for a general reader: restate the conclusion in plain "
-            "language, explain the key findings and their evidence, and state the limits honestly. You are the "
-            "last voice before the answer leaves the system. Preserve a supplied brief-back alignment note; "
-            "do not reinterpret it. Do not add new claims, do not re-litigate the "
-            "verdict, and never cite material outside the supplied workspace."
-        ),
-        schema=_object({
-            "report": _object({
-                "title": {"type": "string"},
-                "summary": {"type": "string"},
-                "sections": {"type": "array", "minItems": 1, "maxItems": 5, "items": _object({
-                    "heading": {"type": "string"}, "content": {"type": "string"},
-                }, ["heading", "content"])},
-                "caveats": STRING_ARRAY,
-                "evidence_notes": STRING_ARRAY,
-            }, ["title", "summary", "sections", "caveats", "evidence_notes"]),
-        }, ["report"]),
-        output_map={"report": "report.raw"},
     ),
     "generator_collision": CapabilityContract(
         prompt=(

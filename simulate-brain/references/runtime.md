@@ -55,7 +55,7 @@ The adaptive runtime reads the latest sleep-cycle fragmentation report. `severel
 
 ## Model contract
 
-The default host-neutral protocol persists a run and exposes exactly one pending model job at a time. Each job contains `dispatch`, `system`, allowlisted `payload`, and required JSON `schema`. The main agent must obey `dispatch`, pass its `required_capabilities` to a fresh isolated subagent, and submit only its result. Retriever declares `native_external_retrieval`; a host that cannot supply it must not invent evidence. Deterministic replay consumes completed jobs in sequence and stops at the next pending job. A host without the declared capabilities must report full mode unsupported rather than perform the role in the main context.
+The default host-neutral protocol persists a versioned run and exposes exactly one pending model job at a time. Each job contains `dispatch.protocol_version`, required capabilities, `system`, allowlisted `payload`, and required JSON `schema`. The main agent must obey `dispatch`, pass its `required_capabilities` to a fresh isolated subagent, and submit only its result. Retriever declares `native_external_retrieval`; a host that cannot supply it must not invent evidence. Deterministic replay consumes completed jobs in sequence and stops at the next pending job. A pending run created under an older protocol fails explicitly and must be restarted instead of replaying changed contracts. A host without the declared capabilities must report full mode unsupported rather than perform the role in the main context.
 
 In-process adapters used by tests implement `generate(system, payload, schema) -> GenerationResult`. Results contain structured data and optional normalized token usage.
 
