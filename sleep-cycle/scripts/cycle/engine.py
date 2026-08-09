@@ -24,28 +24,17 @@ class SleepCycleEngine:
 
     def run(
         self, session_id: str | None = None, limit: int = 100, dry_run: bool = False,
-        max_model_calls: int = 4,
+        max_model_calls: int = 4, claim_id: str | None = None,
     ) -> SleepResult:
-        run_id = f"sleep-{uuid.uuid4().hex[:12]}"
+        run_id = claim_id or f"sleep-{uuid.uuid4().hex[:12]}"
         try:
-            inputs = self.store.pending(session_id, limit)
-            existing_nodes = self.store.graph_nodes()
-            existing_edges = self.store.graph_edges()
-            causal_density = analyze_activation_history(inputs)
-            patch = build_nrem_patch(
-                inputs, existing_nodes, self.store.prior_session_nodes(),
-                causal_density,
+            inputs = (
+                self.store.pending(session_id, limit) if dry_run
+                else self.store.claim_pending(run_id, session_id, limit)
             )
-            causal_density.pop("activation_by_session", None)
-            patch.causal_density = causal_density
-            forgetting_context = self.store.latest_fragmentation_report() or detect_communities(
-                existing_nodes, existing_edges,
-            )
-            patch.remove_nodes = plan_forgetting(
-                existing_nodes, existing_edges, self.store.graph_metadata(), patch,
-                forgetting_context,
-            )
-            probes = build_rem_probes(inputs, existing_nodes, existing_edges, patch)
+            prepared = self._prepare(inputs)
+            existing_nodes, existing_edges = prepared["existing_nodes"], prepared["existing_edges"]
+            patch, probes = prepared["patch"], prepared["probes"]
             if probes and max_model_calls < 2:
                 raise RuntimeError("REM model-call budget exceeded")
             episodic_context = [item["payload"].get("story", {}) for item in inputs]
@@ -81,8 +70,43 @@ class SleepCycleEngine:
         except PendingModelJob:
             raise
         except Exception as exc:
+            if not dry_run:
+                self.store.release_claim(run_id)
             return SleepResult(
                 status="failed", run_id=run_id, input_count=0, candidate_count=0,
                 nodes_added_or_reinforced=0, edges_reinforced=0, edges_pruned=0,
                 dry_run=dry_run, patch={}, error=f"{type(exc).__name__}: {exc}",
             )
+
+    def plan(self, session_id: str | None = None, limit: int = 100) -> dict:
+        inputs = self.store.pending(session_id, limit)
+        prepared = self._prepare(inputs)
+        patch, probes = prepared["patch"], prepared["probes"]
+        return {
+            "status": "planned", "input_count": len(inputs),
+            "candidate_count": sum(1 for item in inputs if item["payload"].get("ltm_candidate")),
+            "nrem_nodes": len(patch.nodes), "nrem_edges": len(patch.edges),
+            "phase2_activated": patch.phase2_activated, "rem_probe_count": len(probes),
+            "rem_probes": probes, "patch": patch.to_dict(),
+        }
+
+    def _prepare(self, inputs: list[dict]) -> dict:
+        existing_nodes = self.store.graph_nodes()
+        existing_edges = self.store.graph_edges()
+        causal_density = analyze_activation_history(inputs)
+        patch = build_nrem_patch(
+            inputs, existing_nodes, self.store.prior_session_nodes(), causal_density,
+        )
+        causal_density.pop("activation_by_session", None)
+        patch.causal_density = causal_density
+        forgetting_context = self.store.latest_fragmentation_report() or detect_communities(
+            existing_nodes, existing_edges,
+        )
+        patch.remove_nodes = plan_forgetting(
+            existing_nodes, existing_edges, self.store.graph_metadata(), patch, forgetting_context,
+        )
+        probes = build_rem_probes(inputs, existing_nodes, existing_edges, patch)
+        return {
+            "existing_nodes": existing_nodes, "existing_edges": existing_edges,
+            "patch": patch, "probes": probes,
+        }

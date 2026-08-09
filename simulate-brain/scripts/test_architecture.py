@@ -9,7 +9,7 @@ from brain.coverage import compute_dimension_coverage
 from brain.dispatcher import CapabilityContractError, IsolatedDispatcher
 from brain.providers import GenerationResult
 from brain.registry import capability, capabilities_for_phase
-from brain.topology import CognitiveEdge, CognitiveTopology, MemoryConstellation, MemoryEdge, MemoryNode
+from brain.topology import CognitiveEdge, CognitiveEffectLog, MemoryConstellation, MemoryEdge, MemoryNode
 from brain.workspace import Workspace
 from brain.lifecycle import LifecycleState, advance_lifecycle
 from brain.lateral import lateral_trigger_reasons, reactivation_targets, select_signals
@@ -136,12 +136,12 @@ class WorkspaceIsolationTests(unittest.TestCase):
 
 
 class TopologyTests(unittest.TestCase):
-    def test_information_edges_do_not_count_as_causal(self) -> None:
-        graph = CognitiveTopology()
-        graph.add(CognitiveEdge("attention", "generator", "feedforward", 1))
+    def test_call_graph_edges_are_rejected_from_effect_log(self) -> None:
+        graph = CognitiveEffectLog()
+        with self.assertRaises(ValueError):
+            graph.add(CognitiveEdge("attention", "generator", "feedforward", 1))
         graph.add(CognitiveEdge("generator", "challenger", "collision", 1))
-        self.assertEqual(len(graph.edges), 2)
-        self.assertEqual(len(graph.causal_edges()), 1)
+        self.assertEqual(len(graph.edges), 1)
 
     def test_divergent_expansion_prioritizes_cross_community_spark(self) -> None:
         constellation = MemoryConstellation(
@@ -206,20 +206,20 @@ class DispatcherTests(unittest.TestCase):
             {"title": "b", "summary": "b", "dimension": "risk", "provenance": ["focus"]},
             {"title": "c", "summary": "c", "dimension": "boundary", "provenance": ["focus"]},
         ]})
-        topology = CognitiveTopology()
+        topology = CognitiveEffectLog()
         usage = IsolatedDispatcher(provider, topology).execute(
             "generator", contract("generator"), workspace, tick=1
         )
         self.assertNotIn("challenges", provider.payload["workspace"].get("think", {}))
         self.assertEqual(len(workspace.read("think.candidates")), 3)
         self.assertEqual(usage["total_tokens"], 1)
-        self.assertEqual(topology.edges[-1].target, "think.candidates")
+        self.assertEqual(topology.edges, [])
 
     def test_dispatcher_rejects_undeclared_write_contract(self) -> None:
         invalid = contract("generator")
         invalid = type(invalid)(invalid.prompt, invalid.schema, {"candidates": "critic.scores"})
         with self.assertRaises(CapabilityContractError):
-            IsolatedDispatcher(RecordingProvider({}), CognitiveTopology()).execute(
+            IsolatedDispatcher(RecordingProvider({}), CognitiveEffectLog()).execute(
                 "generator", invalid, Workspace(), tick=1
             )
 

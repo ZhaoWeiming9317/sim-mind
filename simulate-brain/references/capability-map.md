@@ -14,11 +14,11 @@ Reimplement the prototype without collapsing its cognitive mechanisms. Simplify 
 | Persistent state | Cross-tick signals survive independently from the ephemeral Workspace | Persist STM, entropy, competition logs, re-entry coalitions, collision debris, grounding challenges, and lateral carry-forward by session |
 | Attention competition | Selected, peripheral, and discarded representations have different precision and lifecycles | Preserve Cowan capacity buckets and peripheral directed-retrieval cues |
 | Evidence competition | Retrieved items are independently scored for current-focus relevance and direct contradiction with STM | Use an isolated Evidence Scorer, then deterministic capacity buckets and evidence-vs-belief collision routing |
-| Generator/Challenger collision | Constructive and destructive views are independently produced before direct collision | Run isolated Round 1, then exchange only complete structured outputs in Collision Round |
+| Generator/Challenger collision | Generator and Challenger remain isolated roles with explicit adversarial exchange | Generate candidates first, let isolated Challenger target their public structured content, then exchange only complete outputs in Collision Round |
 | Emergent spawn | A collision may create a candidate not reducible to either initial side | Preserve collision spawns, provenance, concession verification, and orphan carry-forward |
-| Pattern Detector phases | Problem dimensions, observed patterns, coverage, and fusion are different operations | Preserve semantic Phase 0, Round 1, and Fusion calls; compute Phase 1.5 mechanically from exact dimension names and challenge targets |
+| Pattern Detector phases | Problem framing, dimensions, observed patterns, coverage, and fusion are different operations | Phase 0 audits objective/proxy substitution before mapping dimensions; preserve semantic Round 1 and Fusion calls; compute Phase 1.5 mechanically |
 | Critic independence | Critic selects its own comparison set and provides diagnostic scores, not the final decision | Pass full battlefield artifacts within capacity; keep scoring separate from arbitration |
-| Arbitrator independence | Arbitrator may disagree with Critic and must inspect high-severity challenges directly | Give Arbitrator an independent Workspace projection and preserve RESPONSE/THINK_MORE/DCM |
+| Arbitrator independence | Arbitrator may disagree with Critic and must inspect the surviving battlefield directly | Project candidates, collision log, high-severity challenges, and frame assessment independently; preserve RESPONSE/THINK_MORE/DCM |
 | Dynamic self-selection | Dynamic capabilities receive broadcasts and decide whether to activate | Preserve Level 1 signal, null response, activation vector, and top-down reactivation |
 | Lateral causality | Agent signals can alter another agent within or across ticks | Preserve bounded lateral signals, reactivation, and carry-forward, but dispatch lateral jobs only after an observable collision, evidence conflict, high-confidence pattern, or intent ambiguity |
 | Collision lifecycle | Divergent/convergent mode reflects whether ideas are still changing | Bound and apply Critic's productive-collision count over the verified battlefield; keep cold/active FSM |
@@ -29,24 +29,24 @@ Reimplement the prototype without collapsing its cognitive mechanisms. Simplify 
 | LTM ownership | Online cognition reads graph content and emits candidates; it never commits concepts or edges | Keep adaptive Tick graph-content read-only; allow only access-count telemetry, explicit offline/admin import, and sleep-cycle mutation |
 | Delayed commitment | Convergent absolute claims can be withheld when type/magnitude is confused | Preserve DCM and THINK_MORE write restrictions |
 
-## Two topologies
+## Two distinct structures
 
 Do not merge these stores.
 
-### Cognitive causal topology
+### Cognitive Effect Log
 
-Represents mechanisms that change other mechanisms: collision edges, lateral messages, re-entry, reactivation, carry-forward, grounding feedback, and mode regulation. Feed-forward data transfer is recorded separately as an information edge and does not count as causal integration.
+Records only effects that actually occurred: productive collision, a lateral target response, Critic re-entry, heartbeat challenge creation, a mode switch, or consumed cross-tick feedback. It is not a graph used for routing. Feed-forward writes and conditional calls remain in the ordinary execution trace.
 
 ### Memory constellation topology
 
 Represents concepts and memories connected by `related_to`, `contradicts`, `REM_dream`, and `collision_dream` edges plus community membership. It produces controlled serendipity through:
 
-1. semantic retrieval of directly relevant nodes;
+1. lexical retrieval of directly relevant seed nodes;
 2. one-hop topology expansion;
 3. remote or cross-community peripheral probes;
 4. DMN reverse selection during convergence;
-5. Generator/Challenger consumption;
-6. collision spawns with a complete provenance path;
+5. Generator/Challenger conversion into topology-derived viewpoints;
+6. mandatory `contradicts` challenges, explicit `collision_dream` adoption/rejection, and collision spawns with a complete provenance path;
 7. later NREM/REM consolidation.
 
 The run-event log is observability only and must never substitute for either topology.
@@ -57,12 +57,12 @@ These changes preserve behavior while reducing code complexity:
 
 | Prototype mechanism | Replacement |
 |---|---|
-| Hand-written `submit_<phase>` methods | Declarative phase registry plus one validated state-transition executor |
+| Hand-written `submit_<phase>` methods | Explicit Python state machine plus Registry-owned Workspace projections and broadcast membership |
 | Markdown as runtime schema | Python typed models; Markdown remains role instruction and design reference |
 | Entire Workspace passed to every role | Registry-generated allowlisted projections |
 | Repeated JSON parsing logic | Shared structured-output provider and schema validator |
 | Multiple state JSON files as authority | Transactional SQLite session state with export adapters for sleep-cycle |
-| Hard-coded role dispatch | Registry entries declaring pool, phase, reads, writes, and trigger |
+| Unbounded role context | Registry entries declaring pool, phase metadata, reads, writes, and broadcast membership; the stateful phase order remains explicit Python |
 | Dashboard-only metrics | Structured trace plus optional rendered dashboard |
 
 ## Allowed adaptive savings

@@ -31,7 +31,7 @@ def resume_host_run(store: SleepStore, run_id: str) -> dict[str, Any]:
     def execute(request: dict[str, Any], provider: ReplayProvider) -> dict[str, Any]:
         return SleepCycleEngine(store, provider).run(
             request.get("session_id"), int(request["limit"]), bool(request["dry_run"]),
-            int(request["max_model_calls"]),
+            int(request["max_model_calls"]), claim_id=run_id,
         ).to_dict()
     return drive_run(HostProtocol(store.path), OWNER, run_id, execute, GenerationResult)
 

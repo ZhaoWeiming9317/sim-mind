@@ -15,7 +15,13 @@ Execute:
 python3 scripts/sleep_cycle.py run --json
 ```
 
-Use `--session <id>` to limit one session, `--limit <n>` to bound work, and `--dry-run` to inspect the full patch without committing or consuming inputs. The default host protocol needs no model SDK or API key. If REM returns `status=waiting`, obey `job.dispatch`: the main agent must delegate the job to a fresh isolated subagent and submit only its schema-valid JSON with `submit --run-id <run> --job-id <job> --result-file <json>`. Repeat with a different fresh context for Judge. A rejected association with diagnostic feedback may produce exactly one additional fresh Dream/Judge pair; the default budget is four calls. If isolated subagents are unavailable, report that full mode is unsupported; the main agent must not perform or merge Dreamer/Judge work. Use `--provider fake` only for deterministic smoke tests.
+Use `plan --session <id> --limit <n>` for a deterministic preview that creates no model jobs or batch claim. Use `run --dry-run` when REM judgments should execute without graph writes or outbox consumption. Formal runs atomically claim their input batch with a recoverable lease. The default host protocol needs no model SDK or API key. If REM returns `status=waiting`, obey `job.dispatch`: the main agent must delegate the job to a fresh isolated subagent and submit only its schema-valid JSON with `submit --run-id <run> --job-id <job> --result-file <json>`. Repeat with a different fresh context for Judge. A rejected association with diagnostic feedback may produce exactly one additional fresh Dream/Judge pair; the default budget is four calls. If isolated subagents are unavailable, report that full mode is unsupported; the main agent must not perform or merge Dreamer/Judge work. Use `--provider fake` only for deterministic smoke tests.
+
+Any AI command that accepts one Job as JSON on stdin and returns only the schema response as JSON on stdout can drive the loop without an SDK:
+
+```bash
+python3 scripts/sleep_cycle.py drain --executor-command '<ai-json-executor>'
+```
 
 Inspect the graph and queue with:
 

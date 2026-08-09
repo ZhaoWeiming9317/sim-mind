@@ -6,11 +6,9 @@ from typing import Any, Iterable
 
 
 CAUSAL_EDGE_TYPES = {
-    "collision", "lateral", "reentry", "reactivation", "carry_forward",
-    "grounding_feedback", "mode_regulation", "belief_revision",
+    "collision", "lateral", "reentry", "grounding_feedback", "mode_regulation",
     "heartbeat",
 }
-INFORMATION_EDGE_TYPES = {"feedforward", "skip", "structural_bypass", "retrieval_cue"}
 INSPIRATION_EDGE_TYPES = {
     "related_to", "REM_dream", "collision_dream", "contradicts", "diversity_probe",
 }
@@ -24,25 +22,18 @@ class CognitiveEdge:
     tick: int
     payload: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def causal(self) -> bool:
-        return self.edge_type in CAUSAL_EDGE_TYPES
 
-
-class CognitiveTopology:
+class CognitiveEffectLog:
     def __init__(self) -> None:
         self.edges: list[CognitiveEdge] = []
 
     def add(self, edge: CognitiveEdge) -> None:
-        if edge.edge_type not in CAUSAL_EDGE_TYPES | INFORMATION_EDGE_TYPES:
+        if edge.edge_type not in CAUSAL_EDGE_TYPES:
             raise ValueError(f"unknown cognitive edge type: {edge.edge_type}")
         self.edges.append(edge)
 
-    def causal_edges(self) -> list[CognitiveEdge]:
-        return [edge for edge in self.edges if edge.causal]
-
     def export(self) -> list[dict[str, Any]]:
-        return [{**asdict(edge), "causal": edge.causal} for edge in self.edges]
+        return [asdict(edge) for edge in self.edges]
 
 
 @dataclass(frozen=True)
@@ -159,6 +150,60 @@ class MemoryConstellation:
             "seed_id": probe.seed_id,
             "cross_community": probe.cross_community,
         } for probe in probes]
+
+
+def collision_material(topological_items: Iterable[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Select bounded constellation viewpoints that require an explicit cognitive response."""
+    items = list(topological_items)
+    contradictions = [item for item in items if item.get("edge_type") == "contradicts"][:1]
+    resurrections = [item for item in items if item.get("edge_type") == "collision_dream"][:1]
+    return {
+        "contradictions": [{**item, "ref": f"memory:{item.get('memory_id', '')}"} for item in contradictions],
+        "resurrections": [{**item, "ref": f"memory:{item.get('memory_id', '')}"} for item in resurrections],
+    }
+
+
+def validate_topological_participation(
+    topological_items: Iterable[dict[str, Any]],
+    material: dict[str, list[dict[str, Any]]],
+    candidates: list[dict[str, Any]],
+    challenges: list[dict[str, Any]],
+    rejections: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Validate references and mandatory responses without making semantic judgments."""
+    allowed = {
+        f"memory:{item.get('memory_id', '')}"
+        for item in topological_items if item.get("memory_id")
+    }
+    for item in [*candidates, *challenges]:
+        refs = list(dict.fromkeys(str(ref) for ref in item.get("topology_refs", []) if ref))
+        unknown = set(refs) - allowed
+        if unknown:
+            raise ValueError(f"unknown topology refs: {sorted(unknown)}")
+        item["topology_refs"] = refs
+
+    used_by_candidates = {
+        ref for item in candidates for ref in item.get("topology_refs", [])
+    }
+    rejected = {str(item.get("ref", "")) for item in rejections}
+    required_resurrections = {str(item.get("ref", "")) for item in material.get("resurrections", [])}
+    missing_resurrections = required_resurrections - used_by_candidates - rejected
+    if missing_resurrections:
+        raise ValueError(
+            f"collision_dream requires candidate adoption or explicit rejection: {sorted(missing_resurrections)}"
+        )
+
+    required_contradictions = {str(item.get("ref", "")) for item in material.get("contradictions", [])}
+    answered_contradictions = {
+        ref for item in challenges if item.get("severity") == "high"
+        for ref in item.get("topology_refs", [])
+    }
+    missing_contradictions = required_contradictions - answered_contradictions
+    if missing_contradictions:
+        raise ValueError(
+            f"contradicts material requires a high-severity challenge: {sorted(missing_contradictions)}"
+        )
+    return candidates, challenges
 
 
 def _lexical_units(text: str) -> set[str]:

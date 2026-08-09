@@ -29,7 +29,10 @@ from .registry import capabilities_for_phase
 from .reentry import critic_reentry_decision, reentry_inputs
 from .reporting import format_report
 from .store import BrainStore
-from .topology import CognitiveEdge, CognitiveTopology, MemoryConstellation
+from .topology import (
+    CognitiveEdge, CognitiveEffectLog, MemoryConstellation, collision_material,
+    validate_topological_participation,
+)
 from .workspace import Workspace
 
 
@@ -39,7 +42,7 @@ class AdaptiveResult:
     verdict: str | None
     final: str | None
     workspace: dict[str, Any]
-    cognitive_topology: list[dict[str, Any]]
+    cognitive_effects: list[dict[str, Any]]
     model_calls: int
     report: str | None = None
     usage: dict[str, int] = field(default_factory=lambda: {
@@ -71,7 +74,7 @@ class AdaptiveEngine:
         max_model_calls: int = 26,
     ) -> AdaptiveResult:
         workspace = Workspace()
-        topology = CognitiveTopology()
+        topology = CognitiveEffectLog()
         dispatcher = IsolatedDispatcher(self.provider, topology)
         persisted = self.store.load_adaptive_session(session_id) if self.store else None
         session_state = persisted or default_session_state()
@@ -97,6 +100,18 @@ class AdaptiveEngine:
                 raise RuntimeError("adaptive model-call budget exceeded")
             for key in usage:
                 usage[key] += int(value.get(key, 0))
+
+        def refreshed_coverage() -> dict[str, Any]:
+            previous = workspace.read("think.dimension_coverage", {}) or {}
+            current = compute_dimension_coverage(
+                workspace.read("think.dimension_map", {}),
+                workspace.read("think.candidates", []) or [],
+                workspace.read("think.challenges", []) or [],
+            )
+            for key in ("fusion_detected", "new_dimensions"):
+                if key in previous:
+                    current[key] = previous[key]
+            return current
 
         try:
             workspace.write("input.user_query", query)
@@ -132,7 +147,7 @@ class AdaptiveEngine:
                     self.store.save_adaptive_session(session_id, updated)
                 return AdaptiveResult(
                     "completed", "RESPONSE", gate.get("short_answer", ""), workspace.snapshot(),
-                    topology.export(), calls,
+                    topology.export(), calls, usage=usage,
                 )
 
             spend(dispatcher.execute("attention_gate", contract("attention_gate"), workspace, tick=tick))
@@ -144,10 +159,6 @@ class AdaptiveEngine:
             workspace.write("spotlight.peripheral", competition.peripheral)
             workspace.write("spotlight.collision_pair", competition.collision_pair)
             workspace.write("spotlight.competition_log", competition.log)
-            topology.add(CognitiveEdge("spotlight_scorer", "generator", "skip", tick, {
-                "selected_count": len(competition.selected),
-                "peripheral_count": len(competition.peripheral),
-            }))
 
             prior_focus = workspace.read("state.core_self.focus", "")
             if prior_focus and len(competition.selected) >= 2:
@@ -161,7 +172,7 @@ class AdaptiveEngine:
                         )
                     return AdaptiveResult(
                         "completed", "CLARIFY", workspace.read("drift.brief"),
-                        workspace.snapshot(), topology.export(), calls, usage,
+                        workspace.snapshot(), topology.export(), calls, usage=usage,
                     )
             else:
                 workspace.write("drift.focus_coherence", 3)
@@ -181,24 +192,13 @@ class AdaptiveEngine:
                     seeds, [item["memory_id"] for item in topological_items], limit=1,
                 ))
             workspace.write("ltm.topological", topological_items)
+            workspace.write("ltm.collision_material", collision_material(topological_items))
             if self.store:
                 self.store.record_constellation_access(
                     [*seeds, *(item["memory_id"] for item in topological_items)]
                 )
-            if topological_items:
-                topology.add(CognitiveEdge("memory_constellation", "generator", "retrieval_cue", tick, {
-                    "probe_count": len(topological_items), "seed_ids": seeds,
-                    "fragmentation_probe": any(
-                        item["edge_type"] == "diversity_probe" for item in topological_items
-                    ),
-                }))
-
             if state.mode == "convergent" and competition.peripheral:
                 spend(dispatcher.execute("dmn", contract("dmn"), workspace, tick=tick))
-                if workspace.read("think.dmn_injection"):
-                    topology.add(CognitiveEdge("dmn", "generator", "reactivation", tick, {
-                        "source": "peripheral_reverse_selection",
-                    }))
             else:
                 workspace.write("think.dmn_injection", None)
 
@@ -218,11 +218,6 @@ class AdaptiveEngine:
             workspace.write("evidence.selected", evidence_selected)
             workspace.write("evidence.peripheral", evidence_peripheral)
             workspace.write("evidence.collision_pair", evidence_collision)
-            if evidence_collision:
-                topology.add(CognitiveEdge("evidence_scorer", "generator", "collision", tick, {
-                    "conflict_type": "evidence_vs_belief",
-                    "contradicted_tick": evidence_collision.get("contradicted_tick"),
-                }))
 
             spend(dispatcher.execute("pd_phase0", contract("pd_phase0"), workspace, tick=tick))
             heartbeat = heartbeat_active(workspace.read("state.competition_log", []))
@@ -238,9 +233,6 @@ class AdaptiveEngine:
                     workspace.read(spec.writes[0], {}), workspace.read(spec.writes[1]), spec.name,
                 )
                 if spec.name == "challenger" and heartbeat:
-                    topology.add(CognitiveEdge("competition_log", "challenger", "heartbeat", tick, {
-                        "window": 3,
-                    }))
                     if not active:
                         spend(dispatcher.execute(
                             spec.name, contract(spec.name), workspace, tick=tick,
@@ -264,22 +256,34 @@ class AdaptiveEngine:
                 if item.get("confidence") == "high" and item.get("suggested_action")
             ]
             workspace.write("think.structural_bypass", structural_bypass)
-            if structural_bypass:
-                topology.add(CognitiveEdge(
-                    "pattern_detector", "arbitrator", "structural_bypass", tick,
-                    {"count": len(structural_bypass)},
-                ))
             if generator_active:
-                workspace.write("think.dimension_coverage", compute_dimension_coverage(
-                    workspace.read("think.dimension_map", {}),
-                    workspace.read("think.candidates", []) or [],
-                    workspace.read("think.challenges", []) or [],
-                ))
+                workspace.write("think.dimension_coverage", refreshed_coverage())
             else:
                 workspace.write("think.dimension_coverage", None)
 
             candidates = workspace.read("think.candidates") or []
             challenges = workspace.read("think.challenges") or []
+            candidates, challenges = validate_topological_participation(
+                topological_items, workspace.read("ltm.collision_material", {}),
+                candidates, challenges,
+                workspace.read("think.generator_signal.topology_rejections", []),
+            )
+            workspace.write("think.candidates", candidates)
+            workspace.write("think.challenges", challenges)
+            if heartbeat and any(
+                "heartbeat" in item.get("provenance", []) or "[heartbeat]" in item.get("attack", "")
+                for item in challenges
+            ):
+                topology.add(CognitiveEdge("competition_log", "challenger", "heartbeat", tick, {
+                    "window": 3, "effect": "challenge_created",
+                }))
+            feedback_attacks = [
+                item for item in challenges if "grounding_feedback" in item.get("provenance", [])
+            ]
+            if workspace.read("state.grounding_unverified", []) and feedback_attacks:
+                topology.add(CognitiveEdge("prior_grounding", "challenger", "grounding_feedback", tick, {
+                    "effect": "challenge_created", "count": len(feedback_attacks),
+                }))
             collision_occurred = bool(candidates and challenges)
             productive = 0
             if collision_occurred:
@@ -303,12 +307,11 @@ class AdaptiveEngine:
                 workspace.write("think.collision_log", collision.log)
                 workspace.write("signals.collision_intensity", collision.intensity)
                 productive = collision.productive_collision
-                topology.add(CognitiveEdge("generator", "challenger", "collision", tick, {
-                    "intensity": collision.intensity, "productive_collision": productive,
-                }))
-                topology.add(CognitiveEdge("challenger", "generator", "collision", tick, {
-                    "intensity": collision.intensity, "productive_collision": productive,
-                }))
+                if productive:
+                    topology.add(CognitiveEdge("generator_challenger", "battlefield", "collision", tick, {
+                        "intensity": collision.intensity, "productive_collision": productive,
+                        "topological_effects": collision.log.get("topological_effects", []),
+                    }))
                 if collision.log.get("all_spawns"):
                     spend(dispatcher.execute("pd_fusion", contract("pd_fusion"), workspace, tick=tick))
                     dimension_map = workspace.read("think.dimension_map", {})
@@ -380,11 +383,6 @@ class AdaptiveEngine:
                 {"source": source, "revised": any(key.startswith("revised_") and value is not None for key, value in output.items())}
                 for source, output in lateral_outputs
             ])
-            for signal in lateral_signals:
-                topology.add(CognitiveEdge(signal["source"], signal["target"], "lateral", tick, {
-                    "message": signal["message"], "urgency": signal["urgency"],
-                }))
-
             reactivations = []
             for signal in reactivation_targets(lateral_signals, activation, state.mode):
                 target = signal["target"]
@@ -431,16 +429,21 @@ class AdaptiveEngine:
                 else:
                     continue
                 reactivations.append({"target": target, "source": signal["source"], "responded": activation[target]})
-                topology.add(CognitiveEdge(signal["source"], target, "reactivation", tick, {
-                    "responded": activation[target], "message": signal["message"],
-                }))
+                if activation[target]:
+                    topology.add(CognitiveEdge(signal["source"], target, "lateral", tick, {
+                        "effect": "target_responded", "message": signal["message"],
+                    }))
             workspace.write("lateral.reactivations", reactivations)
-            if activation["generator"] and workspace.read("think.dimension_coverage") is None:
-                workspace.write("think.dimension_coverage", compute_dimension_coverage(
-                    workspace.read("think.dimension_map", {}),
-                    workspace.read("think.candidates", []) or [],
-                    workspace.read("think.challenges", []) or [],
-                ))
+            current_candidates, current_challenges = validate_topological_participation(
+                topological_items, workspace.read("ltm.collision_material", {}),
+                workspace.read("think.candidates", []) or [],
+                workspace.read("think.challenges", []) or [],
+                workspace.read("think.generator_signal.topology_rejections", []),
+            )
+            workspace.write("think.candidates", current_candidates)
+            workspace.write("think.challenges", current_challenges)
+            if activation["generator"]:
+                workspace.write("think.dimension_coverage", refreshed_coverage())
 
             activation_vector = [
                 1, 1 if workspace.read("think.dmn_injection") else 0,
@@ -456,9 +459,6 @@ class AdaptiveEngine:
                 workspace.write("causal.validation", validate_graph(workspace.read("causal.graph", {})))
                 activation_vector[7] = 1
                 workspace.write("signals.activation_vector", activation_vector)
-                topology.add(CognitiveEdge("pattern_detector", "causal_validator", "reactivation", tick, {
-                    "trigger": "causal_pattern",
-                }))
             else:
                 workspace.write("causal.validation", None)
 
@@ -501,6 +501,15 @@ class AdaptiveEngine:
                     "think.challenges",
                     (workspace.read("think.challenges") or []) + (challenger_output["challenges"] or []),
                 )
+                workspace.write("think.dimension_coverage", refreshed_coverage())
+                current_candidates, current_challenges = validate_topological_participation(
+                    topological_items, workspace.read("ltm.collision_material", {}),
+                    workspace.read("think.candidates", []) or [],
+                    workspace.read("think.challenges", []) or [],
+                    workspace.read("think.generator_signal.topology_rejections", []),
+                )
+                workspace.write("think.candidates", current_candidates)
+                workspace.write("think.challenges", current_challenges)
                 topology.add(CognitiveEdge("critic", "generator", "reentry", tick, {
                     "trigger_type": reentry.trigger_type,
                 }))
@@ -526,9 +535,10 @@ class AdaptiveEngine:
                 "convergent_streak": next_state.convergent_streak,
             })
             workspace.write("signals.convergent_streak_warning", next_state.convergent_streak >= 5)
-            topology.add(CognitiveEdge("collision_lifecycle", "arbitrator", "mode_regulation", tick, {
-                "mode": next_state.mode,
-            }))
+            if next_state.mode != state.mode:
+                topology.add(CognitiveEdge("collision_lifecycle", "arbitrator", "mode_regulation", tick, {
+                    "from": state.mode, "to": next_state.mode,
+                }))
             spend(dispatcher.execute("arbitrator", contract("arbitrator"), workspace, tick=tick))
 
             verdict = workspace.read("arbitration.verdict")
@@ -547,10 +557,6 @@ class AdaptiveEngine:
                 spend(dispatcher.execute("grounder", contract("grounder"), workspace, tick=tick))
                 grounding_audit = audit_grounding(workspace.read("grounding.raw", {}), catalog, tick)
                 workspace.write("grounding.audit", grounding_audit)
-                if grounding_audit["unverified"]:
-                    topology.add(CognitiveEdge("grounder", "challenger", "grounding_feedback", tick, {
-                        "future_attack_count": len(grounding_audit["unverified"]),
-                    }))
                 spend(dispatcher.execute("memory_encoder", contract("memory_encoder"), workspace, tick=tick))
                 workspace.write("memory.ltm_candidate", prepare_ltm_candidate(
                     workspace.read("memory.ltm_candidate"), grounding_audit, session_id, tick,
@@ -621,12 +627,12 @@ class AdaptiveEngine:
                 workspace.write("state.ltm_candidates", updated["working_memory"].get("ltm_candidates", []))
             return AdaptiveResult(
                 "completed", verdict, final, workspace.snapshot(), topology.export(), calls,
-                report_text,
+                report_text, usage=usage,
             )
         except PendingModelJob:
             raise
         except Exception as exc:
             return AdaptiveResult(
                 "failed", None, None, workspace.snapshot(), topology.export(), calls,
-                error=f"{type(exc).__name__}: {exc}",
+                usage=usage, error=f"{type(exc).__name__}: {exc}",
             )

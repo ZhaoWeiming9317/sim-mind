@@ -8,11 +8,72 @@ from pathlib import Path
 from typing import Any, Callable
 
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _matches_type(value: Any, expected: str) -> bool:
+    return {
+        "object": lambda: isinstance(value, dict),
+        "array": lambda: isinstance(value, list),
+        "string": lambda: isinstance(value, str),
+        "integer": lambda: isinstance(value, int) and not isinstance(value, bool),
+        "number": lambda: isinstance(value, (int, float)) and not isinstance(value, bool),
+        "boolean": lambda: isinstance(value, bool),
+        "null": lambda: value is None,
+    }.get(expected, lambda: False)()
+
+
+def validate_json_schema(value: Any, schema: dict[str, Any], path: str = "$") -> None:
+    """Validate the JSON Schema subset emitted by this repository's role contracts."""
+    if "anyOf" in schema:
+        errors = []
+        for branch in schema["anyOf"]:
+            try:
+                validate_json_schema(value, branch, path)
+                break
+            except ValueError as exc:
+                errors.append(str(exc))
+        else:
+            raise ValueError(f"{path}: no anyOf branch matched ({'; '.join(errors)})")
+        return
+
+    expected = schema.get("type")
+    if expected is not None:
+        accepted = expected if isinstance(expected, list) else [expected]
+        if not any(_matches_type(value, item) for item in accepted):
+            raise ValueError(f"{path}: expected {'|'.join(accepted)}, got {type(value).__name__}")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError(f"{path}: value {value!r} is not in enum")
+
+    if isinstance(value, dict):
+        properties = schema.get("properties", {})
+        missing = set(schema.get("required", [])) - set(value)
+        if missing:
+            raise ValueError(f"{path}: missing required fields {sorted(missing)}")
+        if schema.get("additionalProperties") is False:
+            unknown = set(value) - set(properties)
+            if unknown:
+                raise ValueError(f"{path}: unknown fields {sorted(unknown)}")
+        for key, item in value.items():
+            if key in properties:
+                validate_json_schema(item, properties[key], f"{path}.{key}")
+    elif isinstance(value, list):
+        if len(value) < int(schema.get("minItems", 0)):
+            raise ValueError(f"{path}: too few items")
+        if "maxItems" in schema and len(value) > int(schema["maxItems"]):
+            raise ValueError(f"{path}: too many items")
+        if "items" in schema:
+            for index, item in enumerate(value):
+                validate_json_schema(item, schema["items"], f"{path}[{index}]")
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            raise ValueError(f"{path}: below minimum {schema['minimum']}")
+        if "maximum" in schema and value > schema["maximum"]:
+            raise ValueError(f"{path}: above maximum {schema['maximum']}")
 
 
 class PendingModelJob(RuntimeError):
@@ -124,10 +185,14 @@ class HostProtocol:
             raise ValueError("host job response must be a JSON object")
         with self._connect() as db:
             row = db.execute(
-                "SELECT status FROM model_host_jobs WHERE run_id=? AND job_id=?", (run_id, job_id)
+                "SELECT status, schema_json FROM model_host_jobs WHERE run_id=? AND job_id=?", (run_id, job_id)
             ).fetchone()
             if not row or row["status"] != "pending":
                 raise ValueError(f"host job is missing or not pending: {job_id}")
+            try:
+                validate_json_schema(response, json.loads(row["schema_json"]))
+            except ValueError as exc:
+                raise ValueError(f"host job response schema validation failed: {exc}") from exc
             db.execute(
                 "UPDATE model_host_jobs SET response_json=?, status='completed', updated_at=? WHERE job_id=?",
                 (json.dumps(response, ensure_ascii=False, sort_keys=True), _now(), job_id),

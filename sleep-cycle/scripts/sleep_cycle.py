@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -24,6 +26,15 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--json", action="store_true")
     run.add_argument("--provider", choices=["host", "fake"], default="host")
     run.add_argument("--max-model-calls", type=int, default=4)
+    plan = sub.add_parser("plan", help="preview deterministic NREM patch and REM probes without model jobs")
+    plan.add_argument("--session")
+    plan.add_argument("--limit", type=int, default=100)
+    drain = sub.add_parser("drain", help="drive host jobs through any JSON stdin/stdout executor command")
+    drain.add_argument("--session")
+    drain.add_argument("--limit", type=int, default=100)
+    drain.add_argument("--dry-run", action="store_true")
+    drain.add_argument("--max-model-calls", type=int, default=4)
+    drain.add_argument("--executor-command", required=True)
     sub.add_parser("inspect")
     resume = sub.add_parser("resume", help="resume a host-driven sleep run")
     resume.add_argument("--run-id", required=True)
@@ -41,6 +52,36 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "inspect":
         print(json.dumps(store.inspect(), ensure_ascii=False, indent=2))
         return 0
+    if args.command == "plan":
+        print(json.dumps(
+            SleepCycleEngine(store).plan(args.session, args.limit), ensure_ascii=False, indent=2,
+        ))
+        return 0
+    if args.command == "drain":
+        state = start_host_run(
+            store, args.session, args.limit, args.dry_run, args.max_model_calls,
+        )
+        command = shlex.split(args.executor_command)
+        if not command:
+            print("executor command must not be empty", file=sys.stderr)
+            return 2
+        while state["status"] == "waiting":
+            job = state["job"]
+            completed = subprocess.run(
+                command, input=json.dumps(job, ensure_ascii=False), text=True,
+                capture_output=True, check=False,
+            )
+            if completed.returncode != 0:
+                print(completed.stderr or "executor command failed", file=sys.stderr)
+                return completed.returncode or 1
+            try:
+                response = json.loads(completed.stdout)
+            except json.JSONDecodeError as exc:
+                print(f"executor returned invalid JSON: {exc}", file=sys.stderr)
+                return 2
+            state = submit_host_result(store, state["run_id"], job["job_id"], response)
+        print(json.dumps(state, ensure_ascii=False, indent=2))
+        return 0 if state["status"] == "completed" else 1
     if args.command == "resume":
         print(json.dumps(resume_host_run(store, args.run_id), ensure_ascii=False, indent=2))
         return 0

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -12,6 +12,10 @@ from .models import NremPatch
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _lease_deadline(seconds: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
 
 
 class SleepStore:
@@ -59,6 +63,7 @@ class SleepStore:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, tick INTEGER NOT NULL,
                     schema_version INTEGER NOT NULL, payload_json TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, consumed_at TEXT,
+                    claimed_by TEXT, claim_expires_at TEXT,
                     UNIQUE(session_id, tick)
                 );
                 CREATE TABLE IF NOT EXISTS sleep_runs (
@@ -74,6 +79,11 @@ class SleepStore:
                 db.execute(
                     "ALTER TABLE constellation_node_meta ADD COLUMN stale_cycles INTEGER NOT NULL DEFAULT 0"
                 )
+            outbox_columns = {row["name"] for row in db.execute("PRAGMA table_info(sleep_outbox)")}
+            if "claimed_by" not in outbox_columns:
+                db.execute("ALTER TABLE sleep_outbox ADD COLUMN claimed_by TEXT")
+            if "claim_expires_at" not in outbox_columns:
+                db.execute("ALTER TABLE sleep_outbox ADD COLUMN claim_expires_at TEXT")
 
     def pending(self, session_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         with self._connect() as db:
@@ -87,6 +97,57 @@ class SleepStore:
                     "SELECT * FROM sleep_outbox WHERE status='pending' ORDER BY id LIMIT ?", (limit,)
                 ).fetchall()
         return [{**dict(row), "payload": json.loads(row["payload_json"])} for row in rows]
+
+    def claim_pending(
+        self, claim_id: str, session_id: str | None = None, limit: int = 100,
+        lease_seconds: int = 3600,
+    ) -> list[dict[str, Any]]:
+        now, deadline = _now(), _lease_deadline(lease_seconds)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE sleep_outbox SET claimed_by=NULL, claim_expires_at=NULL "
+                "WHERE status='pending' AND claim_expires_at IS NOT NULL AND claim_expires_at < ?",
+                (now,),
+            )
+            rows = db.execute(
+                "SELECT * FROM sleep_outbox WHERE status='pending' AND claimed_by=? ORDER BY id",
+                (claim_id,),
+            ).fetchall()
+            if rows:
+                ids = [int(row["id"]) for row in rows]
+                placeholders = ",".join("?" for _ in ids)
+                db.execute(
+                    f"UPDATE sleep_outbox SET claim_expires_at=? WHERE id IN ({placeholders})",
+                    [deadline, *ids],
+                )
+            else:
+                where = "status='pending' AND claimed_by IS NULL"
+                params: list[Any] = []
+                if session_id:
+                    where += " AND session_id=?"
+                    params.append(session_id)
+                rows = db.execute(
+                    f"SELECT * FROM sleep_outbox WHERE {where} ORDER BY id LIMIT ?",
+                    [*params, limit],
+                ).fetchall()
+                ids = [int(row["id"]) for row in rows]
+                if ids:
+                    placeholders = ",".join("?" for _ in ids)
+                    db.execute(
+                        f"UPDATE sleep_outbox SET claimed_by=?, claim_expires_at=? WHERE id IN ({placeholders})",
+                        [claim_id, deadline, *ids],
+                    )
+            rows = [{**dict(row), "claimed_by": claim_id, "claim_expires_at": deadline} for row in rows]
+        return [{**row, "payload": json.loads(row["payload_json"])} for row in rows]
+
+    def release_claim(self, claim_id: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE sleep_outbox SET claimed_by=NULL, claim_expires_at=NULL "
+                "WHERE status='pending' AND claimed_by=?",
+                (claim_id,),
+            )
 
     def graph_nodes(self) -> list[dict[str, Any]]:
         with self._connect() as db:
@@ -131,8 +192,9 @@ class SleepStore:
             placeholders = ",".join("?" for _ in patch.input_ids)
             if patch.input_ids:
                 count = db.execute(
-                    f"SELECT COUNT(*) AS n FROM sleep_outbox WHERE status='pending' AND id IN ({placeholders})",
-                    patch.input_ids,
+                    f"SELECT COUNT(*) AS n FROM sleep_outbox "
+                    f"WHERE status='pending' AND claimed_by=? AND id IN ({placeholders})",
+                    [run_id, *patch.input_ids],
                 ).fetchone()["n"]
                 if count != len(patch.input_ids):
                     raise RuntimeError("sleep inputs changed before commit")
@@ -194,7 +256,8 @@ class SleepStore:
                 )
             if patch.input_ids:
                 db.execute(
-                    f"UPDATE sleep_outbox SET status='consumed', consumed_at=? WHERE id IN ({placeholders})",
+                    f"UPDATE sleep_outbox SET status='consumed', consumed_at=?, "
+                    f"claimed_by=NULL, claim_expires_at=NULL WHERE id IN ({placeholders})",
                     [now, *patch.input_ids],
                 )
             db.execute(

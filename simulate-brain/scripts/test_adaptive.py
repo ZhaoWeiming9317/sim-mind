@@ -13,6 +13,60 @@ from brain.host import resume_host_run, start_host_run, submit_host_result
 
 
 class AdaptiveEngineTests(unittest.TestCase):
+    def test_pd_frame_assessment_reaches_challenger_and_arbitrator(self) -> None:
+        class FrameAuditProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.views = {}
+
+            def generate(self, system, payload, schema=None):
+                result = super().generate(system, payload, schema)
+                kind = payload.get("kind")
+                if kind == "pd_phase0":
+                    self.assert_frame_input = payload["workspace"]
+                    result.data["frame_assessment"] = {
+                        "dominant_frame": "token demand",
+                        "decision_objective": "US AI company profitability",
+                        "proxy_metric": "token volume",
+                        "proxy_risk": "high",
+                        "missing_perspectives": ["customer substitution", "pricing power"],
+                        "alternative_frames": [{
+                            "name": "unit economics",
+                            "question": "can price times volume preserve gross profit?",
+                        }],
+                    }
+                if kind in {"challenger", "arbitrator"}:
+                    self.views[kind] = payload["workspace"]["think"]["frame_assessment"]
+                return result
+
+        provider = FrameAuditProvider()
+        result = AdaptiveEngine(provider).run("DeepSeek pricing impact on profitability")
+        self.assertEqual(result.status, "completed")
+        self.assertIn("input", provider.assert_frame_input)
+        self.assertEqual(provider.views["challenger"]["proxy_metric"], "token volume")
+        self.assertEqual(provider.views["arbitrator"]["decision_objective"], "US AI company profitability")
+
+    def test_contradicts_probe_produces_auditable_topological_collision(self) -> None:
+        constellation = MemoryConstellation(
+            [
+                MemoryNode("seed", "AI profitability pricing power", 1),
+                MemoryNode("remote", "token usage is a proxy not profit", 2),
+            ],
+            [MemoryEdge("seed", "remote", "contradicts", 0.9, "price-volume identity")],
+        )
+        result = AdaptiveEngine(FakeProvider(), constellation).run(
+            "AI profitability pricing power", memory_seed_ids=["seed"],
+        )
+        self.assertEqual(result.status, "completed")
+        material = result.workspace["ltm"]["collision_material"]
+        self.assertEqual(material["contradictions"][0]["ref"], "memory:remote")
+        effects = result.workspace["think"]["collision_log"]["topological_effects"]
+        self.assertTrue(any("memory:remote" in item["memory_refs"] for item in effects))
+        collision = next(
+            edge for edge in result.cognitive_effects if edge["edge_type"] == "collision"
+        )
+        self.assertTrue(collision["payload"]["topological_effects"])
+
     def test_core_self_selection_changes_the_executed_path(self) -> None:
         class SilentCore(FakeProvider):
             def __init__(self):
@@ -220,7 +274,7 @@ class AdaptiveEngineTests(unittest.TestCase):
             self.assertTrue(provider.history)
             self.assertTrue(any(
                 edge["source"] == "pattern_detector" and edge["edge_type"] == "lateral"
-                for edge in result.cognitive_topology
+                for edge in result.cognitive_effects
             ))
             self.assertTrue(any(
                 item["target"] == "generator" and item["responded"]
@@ -254,7 +308,7 @@ class AdaptiveEngineTests(unittest.TestCase):
             executor = FakeProvider()
             state = start_host_run(store, "host-neutral cognition", "host-session")
             self.assertEqual(state["job"]["dispatch"]["mode"], "fresh_isolated_subagent_required")
-            self.assertEqual(state["job"]["dispatch"]["protocol_version"], 2)
+            self.assertEqual(state["job"]["dispatch"]["protocol_version"], 3)
             seen_jobs = []
             while state["status"] == "waiting":
                 job = state["job"]
@@ -284,6 +338,26 @@ class AdaptiveEngineTests(unittest.TestCase):
         self.assertEqual(resumed["status"], "failed")
         self.assertIn("protocol version mismatch", resumed["result"]["error"])
 
+    def test_invalid_host_response_remains_pending_for_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            state = start_host_run(store, "schema validation", "schema-session")
+            job = state["job"]
+            invalid = {"gate_decision": {
+                "tick_type": "maybe", "inspiration_mode": False,
+                "short_answer": "", "reason_code": "analysis_needed",
+            }}
+            with self.assertRaisesRegex(ValueError, "schema validation failed"):
+                submit_host_result(store, state["run_id"], job["job_id"], invalid)
+            with sqlite3.connect(store.path) as db:
+                status = db.execute(
+                    "SELECT status FROM model_host_jobs WHERE job_id=?", (job["job_id"],)
+                ).fetchone()[0]
+            self.assertEqual(status, "pending")
+            valid = FakeProvider().generate(job["system"], job["payload"], job["schema"])
+            resumed = submit_host_result(store, state["run_id"], job["job_id"], valid.data)
+            self.assertEqual(resumed["status"], "waiting")
+
     def test_complete_isolated_tick_produces_collision_spawn(self) -> None:
         result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=19)
         self.assertEqual(result.status, "completed")
@@ -295,8 +369,8 @@ class AdaptiveEngineTests(unittest.TestCase):
             item.get("dimension") == "emergent"
             for item in result.workspace["think"]["candidates"]
         ))
-        collision_edges = [edge for edge in result.cognitive_topology if edge["edge_type"] == "collision"]
-        self.assertEqual(len(collision_edges), 2)
+        collision_edges = [edge for edge in result.cognitive_effects if edge["edge_type"] == "collision"]
+        self.assertEqual(len(collision_edges), 1)
         self.assertEqual(result.workspace["spotlight"]["collision_pair"]["tension_score"], 3)
         self.assertEqual(result.workspace["signals"]["activation_vector"], [1, 0, 0, 1, 1, 1, 1, 1, 1])
         self.assertEqual(result.workspace["lateral"]["signals"][0]["target"], "pattern_detector")
@@ -356,9 +430,8 @@ class AdaptiveEngineTests(unittest.TestCase):
             for item in result.workspace["grounding"]["audit"]["omissions"]
         ))
         self.assertIn("接地验证", result.report)
-        self.assertTrue(any(
-            edge["source"] == "evidence_scorer" and edge["target"] == "generator"
-            for edge in result.cognitive_topology
+        self.assertFalse(any(
+            edge["source"] == "evidence_scorer" for edge in result.cognitive_effects
         ))
 
     def test_constellation_injection_increments_access_count(self) -> None:
@@ -446,7 +519,7 @@ class AdaptiveEngineTests(unittest.TestCase):
         )
         self.assertEqual(result.status, "completed")
         self.assertIsNotNone(result.workspace["think"]["dmn_injection"])
-        self.assertTrue(any(edge["source"] == "dmn" for edge in result.cognitive_topology))
+        self.assertFalse(any(edge["source"] == "dmn" for edge in result.cognitive_effects))
 
     def test_think_more_preserves_cognitive_content(self) -> None:
         class ThinkMoreFake(FakeProvider):
@@ -530,7 +603,7 @@ class AdaptiveEngineTests(unittest.TestCase):
         self.assertEqual(provider.critic_calls, 2)
         self.assertEqual(result.model_calls, 22)
         self.assertTrue(result.workspace["think"]["re_entry_signal"]["completed"])
-        reentry_edges = [edge for edge in result.cognitive_topology if edge["edge_type"] == "reentry"]
+        reentry_edges = [edge for edge in result.cognitive_effects if edge["edge_type"] == "reentry"]
         self.assertEqual({edge["target"] for edge in reentry_edges}, {"generator", "challenger"})
 
     def test_repeated_template_reentry_is_cooled_down_across_ticks(self) -> None:
@@ -627,7 +700,7 @@ class AdaptiveEngineTests(unittest.TestCase):
             result = engine.run("active-3", "session-heartbeat")
             self.assertTrue(result.workspace["signals"]["heartbeat_active"])
             self.assertIn("heartbeat_instruction", provider.challenger_payloads[-1]["phase_input"])
-            self.assertTrue(any(edge["edge_type"] == "heartbeat" for edge in result.cognitive_topology))
+            self.assertTrue(any(edge["edge_type"] == "heartbeat" for edge in result.cognitive_effects))
 
     def test_persistent_constellation_is_loaded_read_only_by_tick(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

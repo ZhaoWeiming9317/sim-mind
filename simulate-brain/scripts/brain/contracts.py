@@ -165,8 +165,12 @@ CONTRACTS: dict[str, CapabilityContract] = {
     ),
     "pd_phase0": CapabilityContract(
         prompt=(
-            "You are Pattern Detector Phase 0. Map two to five independent problem dimensions. "
-            "Analyze only the problem space visible in the Workspace. Do not generate solutions."
+            "You are Pattern Detector Phase 0 and Frame Auditor. Do not assume spotlight.selected defines the "
+            "right question. Compare the user's actual decision target with spotlight.raw, selected, peripheral, "
+            "prior focus, and STM. Identify the dominant frame, the real decision objective, any proxy metric that "
+            "has displaced that objective, missing stakeholder perspectives, and alternative frames that could "
+            "reverse the conclusion. Then map two to five independent problem dimensions. A measurable proxy is "
+            "not automatically the objective. Diagnose the problem frame; do not generate solutions or verdicts."
         ),
         schema=_object({
             "dimension_map": _object({
@@ -176,8 +180,22 @@ CONTRACTS: dict[str, CapabilityContract] = {
                     "gravity": {"type": "string", "enum": ["primary", "secondary", "hidden"]},
                 }, ["name", "description", "gravity"])},
             }, ["attractor", "dimensions"]),
-        }, ["dimension_map"]),
-        output_map={"dimension_map": "think.dimension_map"},
+            "frame_assessment": _object({
+                "dominant_frame": {"type": "string"},
+                "decision_objective": {"type": "string"},
+                "proxy_metric": {"type": ["string", "null"]},
+                "proxy_risk": {"type": "string", "enum": ["none", "low", "medium", "high"]},
+                "missing_perspectives": {"type": "array", "maxItems": 4, "items": {"type": "string"}},
+                "alternative_frames": {"type": "array", "maxItems": 3, "items": _object({
+                    "name": {"type": "string"}, "question": {"type": "string"},
+                }, ["name", "question"])},
+            }, ["dominant_frame", "decision_objective", "proxy_metric", "proxy_risk",
+                "missing_perspectives", "alternative_frames"]),
+        }, ["dimension_map", "frame_assessment"]),
+        output_map={
+            "dimension_map": "think.dimension_map",
+            "frame_assessment": "think.frame_assessment",
+        },
     ),
     "generator": CapabilityContract(
         prompt=(
@@ -187,17 +205,26 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "a name from think.dimension_map; do not invent or paraphrase dimension names. Treat the most recent unresolved_tension in "
             "competition_log as a mandatory unresolved boundary, not as an accepted fact. Do not attack, score, "
             "or choose a winner. A top_down_override is new evidence that requires reconsideration, not an "
-            "instruction to fabricate a candidate. Treat prior lateral edges targeting Generator as peer requests."
+            "instruction to fabricate a candidate. Treat prior lateral edges targeting Generator as peer requests. "
+            "Use think.frame_assessment to optimize for decision_objective rather than proxy_metric. When proxy_risk "
+            "is medium or high, include a candidate from an alternative frame instead of deepening only the dominant frame. "
+            "For each ltm.collision_material resurrection, either create a candidate whose topology_refs contains "
+            "its exact ref or explicitly reject it in topology_rejections. REM_dream and diversity probes are optional "
+            "inspiration; cite their exact memory:<id> ref only when they materially shape a candidate."
         ),
         schema=_object({
             "signal": _object({
                 "relevance": {"type": "integer", "enum": [-3, 3]}, "headline": {"type": "string"},
-            }, ["relevance", "headline"]),
+                "topology_rejections": {"type": "array", "items": _object({
+                    "ref": {"type": "string"}, "reason": {"type": "string"},
+                }, ["ref", "reason"])},
+            }, ["relevance", "headline", "topology_rejections"]),
             "candidates": {"anyOf": [{
                 "type": "array", "minItems": 1, "maxItems": 5, "items": _object({
                     "title": {"type": "string"}, "summary": {"type": "string"},
                     "dimension": {"type": "string"}, "provenance": STRING_ARRAY,
-                }, ["title", "summary", "dimension", "provenance"]),
+                    "topology_refs": STRING_ARRAY,
+                }, ["title", "summary", "dimension", "provenance", "topology_refs"]),
             }, {"type": "null"}]},
         }, ["signal", "candidates"]),
         output_map={"signal": "think.generator_signal", "candidates": "think.candidates"},
@@ -211,7 +238,12 @@ CONTRACTS: dict[str, CapabilityContract] = {
             " A top_down_override requires reconsideration but does not justify a fabricated attack. Treat prior "
             "lateral edges targeting Challenger as peer requests. Treat state.grounding_unverified as mandatory "
             "next-tick adversarial material: unsupported assertions require an ablation attack, and omitted "
-            "critical evidence requires a selective-omission attack. Emit these with severity=high."
+            "critical evidence requires a selective-omission attack. Emit these with severity=high and include "
+            "grounding_feedback in provenance. Inspect "
+            "think.frame_assessment. When proxy_risk is medium or high, issue at least one severity=high attack "
+            "against a candidate that optimizes the proxy instead of the decision_objective; name the target exactly. "
+            "Each ltm.collision_material contradiction is mandatory adversarial material: use its exact ref in "
+            "topology_refs on a severity=high challenge against the most relevant candidate."
         ),
         schema=_object({
             "signal": _object({
@@ -222,7 +254,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
                     "headline": {"type": "string"}, "target": {"type": "string"},
                     "severity": {"type": "string", "enum": ["high", "medium", "low"]},
                     "attack": {"type": "string"}, "provenance": STRING_ARRAY,
-                }, ["headline", "target", "severity", "attack", "provenance"]),
+                    "topology_refs": STRING_ARRAY,
+                }, ["headline", "target", "severity", "attack", "provenance", "topology_refs"]),
             }, {"type": "null"}]},
         }, ["signal", "challenges"]),
         output_map={"signal": "think.challenger_signal", "challenges": "think.challenges"},
@@ -230,7 +263,9 @@ CONTRACTS: dict[str, CapabilityContract] = {
     "pattern_detector": CapabilityContract(
         prompt=(
             "You are Pattern Detector Round 1. Detect repeated structures, symmetry breaks, contradictions, "
-            "logical jumps, causal motifs, and template concentration. Do not generate candidates or verdicts. "
+            "logical jumps, causal motifs, template concentration, and proxy-target substitution. Do not generate "
+            "candidates or verdicts. Treat a candidate that optimizes frame_assessment.proxy_metric while leaving "
+            "decision_objective unanswered as a material pattern. "
             "First emit a Level 1 relevance signal. Self-select out with relevance=-3 and patterns=null when "
             "no meaningful pattern exists; otherwise use relevance=3. Use causal_kind only for one of its defined "
             "causal motifs, independently of the free-text pattern label. After three consecutive zeros at Pattern "
@@ -296,7 +331,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
     "critic": CapabilityContract(
         prompt=(
             "You are Critic. Independently choose a bounded comparison set from candidates, challenges, and "
-            "patterns. Score each selected item only with -3, +1, or +3. Diagnose; do not decide the winner. "
+            "patterns and frame assessment. Score each selected item only with -3, +1, or +3. Penalize proxy-target "
+            "substitution when an item does not answer frame_assessment.decision_objective. Diagnose; do not decide the winner. "
             "Count productive collision from the supplied verified battlefield without changing it."
         ),
         schema=_object({
@@ -320,11 +356,13 @@ CONTRACTS: dict[str, CapabilityContract] = {
     ),
     "arbitrator": CapabilityContract(
         prompt=(
-            "You are Arbitrator. Make an independent metacognitive decision from Critic scores, raw high-severity "
-            "challenges, evidence, patterns, dimensions, causal validation, memory, and current mode. You may "
+            "You are Arbitrator. Make an independent metacognitive decision from the full surviving candidates and "
+            "collision log as well as Critic scores, raw high-severity challenges, evidence, patterns, dimensions, "
+            "causal validation, memory, frame assessment, and current mode. You may "
             "disagree with Critic. If a surviving high-severity attack against the selected source is not answered "
             "by W_t, emit one unresolved_tension for the next tick. Return RESPONSE or THINK_MORE and never expose "
-            "hidden reasoning."
+            "hidden reasoning. The selected W_t must answer frame_assessment.decision_objective; do not substitute "
+            "proxy_metric merely because it is easier to measure."
         ),
         schema=_object({
             "verdict": {"type": "string", "enum": ["RESPONSE", "THINK_MORE"]},
@@ -400,7 +438,9 @@ CONTRACTS: dict[str, CapabilityContract] = {
     "generator_collision": CapabilityContract(
         prompt=(
             "You are Generator in Collision Round. Inspect each Challenger attack. Concede with a specific "
-            "correction, rebut, or emit a genuinely attack-triggered spawn. Do not arbitrate."
+            "correction, rebut, or emit a genuinely attack-triggered spawn. triggered_by must exactly equal the "
+            "attack field that caused the spawn. parent_refs must name the attacked candidate title and any exact "
+            "memory refs carried by that candidate or attack. Do not arbitrate."
         ),
         schema=_object({
             "concessions": {"type": "array", "items": _object({
@@ -413,14 +453,17 @@ CONTRACTS: dict[str, CapabilityContract] = {
             }, ["target_attack", "rebuttal"])},
             "spawns": {"type": "array", "items": _object({
                 "text": {"type": "string"}, "triggered_by": {"type": "string"},
-            }, ["text", "triggered_by"])},
+                "parent_refs": STRING_ARRAY,
+            }, ["text", "triggered_by", "parent_refs"])},
         }, ["concessions", "rebuttals", "spawns"]),
         output_map={"concessions": "", "rebuttals": "", "spawns": ""},
     ),
     "challenger_collision": CapabilityContract(
         prompt=(
             "You are Challenger in Collision Round. Check coverage of every Generator candidate and add only "
-            "new destructive attacks or attack spawns. Do not repair candidates or arbitrate."
+            "new destructive attacks or attack spawns. A spawn triggered_by must exactly equal its Generator "
+            "candidate title; parent_refs must include that title and any exact memory refs it carries. Do not "
+            "repair candidates or arbitrate."
         ),
         schema=_object({
             "coverage_map": {"type": "array", "items": _object({
@@ -433,7 +476,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
             }, ["text", "severity", "target_candidate"])},
             "spawns": {"type": "array", "items": _object({
                 "text": {"type": "string"}, "triggered_by": {"type": "string"},
-            }, ["text", "triggered_by"])},
+                "parent_refs": STRING_ARRAY,
+            }, ["text", "triggered_by", "parent_refs"])},
         }, ["coverage_map", "supplemental_attacks", "spawns"]),
         output_map={"coverage_map": "", "supplemental_attacks": "", "spawns": ""},
     ),
@@ -441,7 +485,7 @@ CONTRACTS: dict[str, CapabilityContract] = {
         prompt=(
             "You are Generator in one bounded Lateral Pass. Inspect only peer headlines and the collision summary. "
             "Optionally revise your structured candidates, or send at most one short signal to a peer. Do not "
-            "simulate the peer and do not start another round."
+            "simulate the peer and do not start another round. Preserve exact topology_refs on revised items."
         ),
         schema=_object({
             "revised_candidates": {
@@ -449,7 +493,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
                     {"type": "array", "minItems": 1, "maxItems": 5, "items": _object({
                         "title": {"type": "string"}, "summary": {"type": "string"},
                         "dimension": {"type": "string"}, "provenance": STRING_ARRAY,
-                    }, ["title", "summary", "dimension", "provenance"])},
+                        "topology_refs": STRING_ARRAY,
+                    }, ["title", "summary", "dimension", "provenance", "topology_refs"])},
                     {"type": "null"},
                 ]
             },
@@ -467,7 +512,7 @@ CONTRACTS: dict[str, CapabilityContract] = {
         prompt=(
             "You are Challenger in one bounded Lateral Pass. Inspect only peer headlines and the collision summary. "
             "Optionally revise your structured attacks, or send at most one short signal to a peer. Remain purely "
-            "destructive and do not start another round."
+            "destructive and do not start another round. Preserve exact topology_refs on revised items."
         ),
         schema=_object({
             "revised_challenges": {
@@ -476,7 +521,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
                         "headline": {"type": "string"}, "target": {"type": "string"},
                         "severity": {"type": "string", "enum": ["high", "medium", "low"]},
                         "attack": {"type": "string"}, "provenance": STRING_ARRAY,
-                    }, ["headline", "target", "severity", "attack", "provenance"])},
+                        "topology_refs": STRING_ARRAY,
+                    }, ["headline", "target", "severity", "attack", "provenance", "topology_refs"])},
                     {"type": "null"},
                 ]
             },

@@ -5,7 +5,7 @@ from typing import Any
 
 from .providers import ModelProvider
 from .registry import capability
-from .topology import CognitiveEdge, CognitiveTopology
+from .topology import CognitiveEffectLog
 from .workspace import Workspace
 
 
@@ -23,7 +23,7 @@ class CapabilityContract:
 class IsolatedDispatcher:
     """Dispatch fresh role calls from allowlisted Workspace projections."""
 
-    def __init__(self, provider: ModelProvider, topology: CognitiveTopology) -> None:
+    def __init__(self, provider: ModelProvider, topology: CognitiveEffectLog) -> None:
         self.provider = provider
         self.topology = topology
 
@@ -56,7 +56,6 @@ class IsolatedDispatcher:
             )
         for output_key, path in contract.output_map.items():
             workspace.write(path, result.data[output_key])
-            self.topology.add(CognitiveEdge(name, path, "feedforward", tick))
         return result.usage
 
     def execute_transient(

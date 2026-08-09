@@ -58,6 +58,28 @@ class SleepCycleTests(unittest.TestCase):
         self.assertEqual(self.store.inspect()["counts"]["pending"], 1)
         self.assertEqual(self.store.inspect()["counts"]["nodes"], 0)
 
+    def test_plan_has_no_claim_or_host_job_side_effect(self) -> None:
+        self.enqueue(payload("s", 1, "typed isolation boundary"))
+        plan = SleepCycleEngine(self.store).plan()
+        self.assertEqual(plan["status"], "planned")
+        self.assertEqual(plan["nrem_nodes"], 1)
+        with sqlite3.connect(self.path) as db:
+            claim = db.execute("SELECT claimed_by FROM sleep_outbox").fetchone()[0]
+            host_tables = db.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='model_host_jobs'"
+            ).fetchone()[0]
+        self.assertIsNone(claim)
+        self.assertEqual(host_tables, 0)
+
+    def test_sleep_batch_claim_prevents_duplicate_work(self) -> None:
+        self.enqueue(payload("s", 1, "typed isolation boundary"))
+        self.assertEqual(len(self.store.claim_pending("run-a")), 1)
+        self.enqueue(payload("s", 2, "new input after first claim"))
+        self.assertEqual(len(self.store.claim_pending("run-a")), 1)
+        self.assertEqual(len(self.store.claim_pending("run-b")), 1)
+        self.store.release_claim("run-a")
+        self.assertEqual(len(self.store.claim_pending("run-c")), 1)
+
     def test_nrem_atomically_builds_nodes_edge_and_consumes_inputs(self) -> None:
         self.enqueue(payload("s", 1, "typed isolation boundary", 0.9))
         self.enqueue(payload("s", 2, "controlled topology probe", 0.7))

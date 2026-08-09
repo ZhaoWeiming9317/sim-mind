@@ -65,7 +65,16 @@ class FakeProvider:
                 {"name": "structure", "description": "component relations", "gravity": "primary"},
                 {"name": "boundary", "description": "failure conditions", "gravity": "hidden"},
                 {"name": "cost", "description": "resource and call budget", "gravity": "secondary"},
-            ]}}
+            ]}, "frame_assessment": {
+                "dominant_frame": "implementation structure",
+                "decision_objective": "preserve effective cognition with less orchestration",
+                "proxy_metric": "model call count",
+                "proxy_risk": "medium",
+                "missing_perspectives": ["downstream agent", "memory consumer"],
+                "alternative_frames": [{
+                    "name": "causal effect", "question": "which mechanisms demonstrably change the result?",
+                }],
+            }}
         elif kind == "dmn":
             peripheral = workspace.get("spotlight", {}).get("peripheral", [])
             data = {"dmn_injection": ({
@@ -105,20 +114,35 @@ class FakeProvider:
                 "contradicted_stm_index": None,
             } for index, _ in enumerate(raw)]}
         elif kind in {"generator", "generator_reentry"}:
-            data = {"signal": {"relevance": 3, "headline": "constructive paths"}, "candidates": [
-                {"title": "typed workspace", "summary": "isolate context by schema", "dimension": "structure", "provenance": ["spotlight"]},
-                {"title": "dynamic activation", "summary": "activate capability on demand", "dimension": "cost", "provenance": ["dimension_map"]},
-                {"title": "topology probe", "summary": "inject remote graph neighbor", "dimension": "boundary", "provenance": ["ltm.topological"]},
+            topology_refs = [
+                f"memory:{item.get('memory_id', '')}"
+                for item in workspace.get("ltm", {}).get("topological", []) if item.get("memory_id")
+            ]
+            data = {"signal": {
+                "relevance": 3, "headline": "constructive paths", "topology_rejections": [],
+            }, "candidates": [
+                {"title": "typed workspace", "summary": "isolate context by schema", "dimension": "structure", "provenance": ["spotlight"], "topology_refs": []},
+                {"title": "dynamic activation", "summary": "activate capability on demand", "dimension": "cost", "provenance": ["dimension_map"], "topology_refs": []},
+                {"title": "topology probe", "summary": "inject remote graph neighbor", "dimension": "boundary", "provenance": ["ltm.topological"], "topology_refs": topology_refs},
             ]}
         elif kind in {"challenger", "challenger_reentry"}:
             candidates = workspace.get("think", {}).get("candidates", [])
             target = candidates[0]["title"] if candidates else "missing candidate"
             heartbeat = payload.get("phase_input", {}).get("heartbeat_instruction")
+            grounding_feedback = workspace.get("state", {}).get("grounding_unverified", [])
             data = {"signal": {"relevance": 3, "headline": "material boundary attack"}, "challenges": [{
                 "headline": "heartbeat premise attack" if heartbeat else "schema may overconstrain",
                 "target": target, "severity": "high",
                 "attack": "[heartbeat] hidden boundary may fail" if heartbeat else "fixed schemas can suppress novelty",
-                "provenance": ["heartbeat"] if heartbeat else ["candidate"],
+                "provenance": (
+                    ["heartbeat"] if heartbeat else
+                    ["grounding_feedback"] if grounding_feedback else ["candidate"]
+                ),
+                "topology_refs": [
+                    item.get("ref", "")
+                    for item in workspace.get("ltm", {}).get("collision_material", {}).get("contradictions", [])
+                    if item.get("ref")
+                ],
             }]}
         elif kind == "pattern_detector":
             top_down = payload.get("phase_input", {}).get("top_down_override")
@@ -151,6 +175,7 @@ class FakeProvider:
                 "rebuttal": "schemas constrain exchange, not private search",
             }], "spawns": [{
                 "text": "elastic typed boundary", "triggered_by": "fixed schemas can suppress novelty",
+                "parent_refs": ["typed workspace"],
             }]}
         elif kind == "challenger_collision":
             data = {"coverage_map": [], "supplemental_attacks": [], "spawns": []}
