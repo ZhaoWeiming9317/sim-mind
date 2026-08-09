@@ -24,7 +24,7 @@ class SleepCycleEngine:
 
     def run(
         self, session_id: str | None = None, limit: int = 100, dry_run: bool = False,
-        max_model_calls: int = 2,
+        max_model_calls: int = 4,
     ) -> SleepResult:
         run_id = f"sleep-{uuid.uuid4().hex[:12]}"
         try:
@@ -34,19 +34,32 @@ class SleepCycleEngine:
             causal_density = analyze_activation_history(inputs)
             patch = build_nrem_patch(
                 inputs, existing_nodes, self.store.prior_session_nodes(),
-                causal_density["nrem_weight_boost"],
+                causal_density,
             )
+            causal_density.pop("activation_by_session", None)
             patch.causal_density = causal_density
+            forgetting_context = self.store.latest_fragmentation_report() or detect_communities(
+                existing_nodes, existing_edges,
+            )
             patch.remove_nodes = plan_forgetting(
                 existing_nodes, existing_edges, self.store.graph_metadata(), patch,
+                forgetting_context,
             )
             probes = build_rem_probes(inputs, existing_nodes, existing_edges, patch)
             if probes and max_model_calls < 2:
                 raise RuntimeError("REM model-call budget exceeded")
             episodic_context = [item["payload"].get("story", {}) for item in inputs]
-            rem_edges, hypotheses, calls, usage = run_rem(self.provider, probes, episodic_context)
+            rem_edges, hypotheses, calls, reentry_rounds, usage = run_rem(
+                self.provider, probes, episodic_context, patch.phase2_activated, max_model_calls,
+            )
             patch.edges.extend(rem_edges)
             projected_nodes, projected_edges = project_graph(existing_nodes, existing_edges, patch)
+            connected = {
+                node_id for edge in projected_edges for node_id in (edge["source"], edge["target"])
+            }
+            patch.isolated_nodes_log = sorted(
+                item["node_id"] for item in projected_nodes if item["node_id"] not in connected
+            )
             report = detect_communities(projected_nodes, projected_edges)
             patch.community_assignments = report["community_assignments"]
             patch.fragmentation_report = report
@@ -57,6 +70,7 @@ class SleepCycleEngine:
                 edges_reinforced=len(patch.edges), edges_pruned=0, dry_run=dry_run,
                 patch=patch.to_dict(), model_calls=calls, rem_hypotheses=hypotheses,
                 rem_edges=len(rem_edges), nodes_forgotten=len(patch.remove_nodes),
+                rem_reentry_rounds=reentry_rounds,
                 fragmentation_status=report["status"], community_count=report["num_communities"],
                 usage=usage,
             )

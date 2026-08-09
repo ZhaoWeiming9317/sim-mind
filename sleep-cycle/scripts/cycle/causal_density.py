@@ -39,8 +39,37 @@ def analyze_activation_history(inputs: list[dict[str, Any]]) -> dict[str, Any]:
         for (source, target), count in transitions.items() if source_counts[source]
     ]
     edges.sort(key=lambda item: (-item["cte"], item["from"], item["to"]))
-    mean_cte = sum(item["cte"] for item in edges) / len(edges) if edges else 0.0
     return {
         "transition_count": transition_count, "edges": edges,
-        "nrem_weight_boost": round(min(0.1, mean_cte * 0.1), 6),
+        "activation_by_session": {
+            session: {str(tick): vector for tick, vector in sorted(history.items())}
+            for session, history in histories.items()
+        },
+        "strategy": "local_endpoint_activation",
+        "applied_edges": [],
+    }
+
+
+def local_edge_boost(
+    report: dict[str, Any], session_id: str, left_tick: int, right_tick: int,
+) -> tuple[float, dict[str, Any] | None]:
+    history = report.get("activation_by_session", {}).get(session_id, {})
+    left = history.get(str(left_tick))
+    right = history.get(str(right_tick))
+    if not left or not right:
+        return 0.0, None
+    lookup = {(item["from"], item["to"]): float(item["cte"]) for item in report.get("edges", [])}
+    matches = [
+        (lookup.get((AGENTS[source], AGENTS[target]), 0.0), AGENTS[source], AGENTS[target])
+        for source, source_active in enumerate(left) if source_active
+        for target, target_active in enumerate(right) if target_active and source != target
+    ]
+    cte, source_agent, target_agent = max(matches, default=(0.0, "", ""))
+    if cte <= 0:
+        return 0.0, None
+    boost = round(min(0.1, cte * 0.1), 6)
+    return boost, {
+        "session_id": session_id, "from_tick": left_tick, "to_tick": right_tick,
+        "from_agent": source_agent, "to_agent": target_agent,
+        "cte": round(cte, 6), "boost": boost,
     }

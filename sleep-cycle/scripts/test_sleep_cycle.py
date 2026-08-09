@@ -80,13 +80,30 @@ class SleepCycleTests(unittest.TestCase):
         }]
         self.enqueue(first)
         self.enqueue(second)
+        self.enqueue(payload("cd", 3, "third memory without activation vector"))
         result = SleepCycleEngine(self.store).run()
         report = result.patch["causal_density"]
         self.assertEqual(report["transition_count"], 1)
-        self.assertGreater(report["nrem_weight_boost"], 0)
+        self.assertEqual(report["strategy"], "local_endpoint_activation")
+        self.assertEqual(len(report["applied_edges"]), 1)
+        self.assertGreater(report["applied_edges"][0]["boost"], 0)
         self.assertTrue(any(edge["from"] == "generator" for edge in report["edges"]))
-        related = next(edge for edge in result.patch["edges"] if edge["edge_type"] == "related_to")
-        self.assertIn("cd_boost=", related["rationale"])
+        phase1 = [edge for edge in result.patch["edges"] if "Phase I" in edge["rationale"]]
+        self.assertEqual(len(phase1), 2)
+        self.assertIn("cd_boost=0.100", phase1[0]["rationale"])
+        self.assertIn("cd_boost=0.000", phase1[1]["rationale"])
+
+    def test_phase2_adds_distinct_transition_reinforcement(self) -> None:
+        self.enqueue(payload("phase2", 1, "high priority memory", 0.9))
+        self.enqueue(payload("phase2", 2, "medium priority memory", 0.4))
+        result = SleepCycleEngine(self.store).run()
+        phase_edges = [
+            edge for edge in result.patch["edges"]
+            if edge["edge_type"] == "related_to"
+        ]
+        self.assertTrue(result.patch["phase2_activated"])
+        self.assertEqual(len(phase_edges), 2)
+        self.assertTrue(any("Phase II" in edge["rationale"] for edge in phase_edges))
 
     def test_duplicate_memory_reinforces_one_node_and_tracks_both_sessions(self) -> None:
         self.enqueue(payload("a", 1, "preserve role isolation"))
@@ -150,6 +167,7 @@ class SleepCycleTests(unittest.TestCase):
         self.assertEqual(edge_types.count("related_to"), 2)
         self.assertEqual(edge_types.count("REM_dream"), 1)
         self.assertIn("episodic_context", provider.payloads[0])
+        self.assertGreaterEqual(len(provider.payloads[0]["probes"][0]["traverse_paths"][0]), 3)
         self.assertNotIn("episodic_context", provider.payloads[1])
         self.assertNotIn("probes", provider.payloads[1])
         self.assertIn("endpoint_catalog", provider.payloads[1])
@@ -172,13 +190,34 @@ class SleepCycleTests(unittest.TestCase):
         self.assertEqual(jobs, ["rem_dream", "rem_judge"])
         self.assertEqual(state["result"]["rem_edges"], 1)
 
+    def test_host_protocol_exposes_one_bounded_reentry_pair(self) -> None:
+        for tick, summary in enumerate(("first memory", "middle bridge", "remote memory"), 1):
+            self.enqueue(payload("host-retry", tick, summary))
+        executor = FakeProvider()
+        state = start_host_run(self.store)
+        jobs = []
+        while state["status"] == "waiting":
+            job = state["job"]
+            jobs.append(job["kind"])
+            response = executor.generate(job["system"], job["payload"], job["schema"])
+            if job["kind"] == "rem_judge" and not job["payload"].get("final_round"):
+                for item in response.data["assessments"]:
+                    item["semantic_plausibility"] = -3
+                    item["dh_reason"] = "retry with a path-grounded rationale"
+            state = submit_host_result(self.store, state["run_id"], job["job_id"], response.data)
+        self.assertEqual(jobs, ["rem_dream", "rem_judge", "rem_dream", "rem_judge"])
+        self.assertEqual(state["result"]["rem_reentry_rounds"], 1)
+
     def test_judge_rejection_keeps_nrem_but_writes_no_dream_edge(self) -> None:
         class RejectingProvider(FakeProvider):
             def generate(self, system, phase_payload, schema):
                 result = super().generate(system, phase_payload, schema)
                 if phase_payload["kind"] == "rem_judge":
                     for item in result.data["assessments"]:
-                        item["score"] = -3
+                        item["semantic_plausibility"] = -3
+                        item["novelty"] = -3
+                        item["actionability"] = -3
+                        item["dh_reason"] = "the proposed relation is not endpoint-grounded"
                 return result
 
         for tick, summary in enumerate(("alpha boundary", "beta pressure", "gamma memory"), 1):
@@ -190,8 +229,43 @@ class SleepCycleTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.rem_edges, 0)
+        self.assertEqual(result.rem_reentry_rounds, 1)
+        self.assertEqual(result.model_calls, 4)
         self.assertEqual(dream_count, 0)
         self.assertEqual(self.store.inspect()["counts"]["consumed"], 3)
+
+    def test_reentry_can_replace_rejected_dream_once(self) -> None:
+        class RetryProvider(FakeProvider):
+            def generate(self, system, phase_payload, schema):
+                result = super().generate(system, phase_payload, schema)
+                if phase_payload["kind"] == "rem_judge" and not phase_payload.get("final_round"):
+                    for item in result.data["assessments"]:
+                        item["semantic_plausibility"] = -3
+                        item["dh_reason"] = "first rationale was too weak"
+                return result
+
+        for tick, summary in enumerate(("alpha frame", "beta boundary", "gamma response"), 1):
+            self.enqueue(payload("retry", tick, summary))
+        result = SleepCycleEngine(self.store, RetryProvider()).run()
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.model_calls, 4)
+        self.assertEqual(result.rem_reentry_rounds, 1)
+        self.assertEqual(result.rem_edges, 1)
+        self.assertIn("[re-entry]", result.patch["edges"][-1]["rationale"])
+
+    def test_accepted_contradiction_writes_contradicts_edge(self) -> None:
+        class ContradictionProvider(FakeProvider):
+            def generate(self, system, phase_payload, schema):
+                result = super().generate(system, phase_payload, schema)
+                if phase_payload["kind"] == "rem_dream":
+                    for item in result.data["hypotheses"]:
+                        item["association_type"] = "contradicts"
+                return result
+
+        for tick, summary in enumerate(("policy increases output", "boundary condition", "policy lowers output"), 1):
+            self.enqueue(payload("contradiction", tick, summary))
+        result = SleepCycleEngine(self.store, ContradictionProvider()).run()
+        self.assertTrue(any(edge["edge_type"] == "contradicts" for edge in result.patch["edges"]))
 
     def test_dreamer_cannot_alter_probe_endpoints(self) -> None:
         class ForgingProvider(FakeProvider):
@@ -280,6 +354,24 @@ class SleepCycleTests(unittest.TestCase):
         self.assertEqual(result.nodes_forgotten, 1)
         self.assertEqual(provider.calls, 0)
         self.assertEqual(self.store.inspect()["counts"]["nodes"], 0)
+
+    def test_severe_fragmentation_protects_stale_isolated_nodes(self) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with sqlite3.connect(self.path) as db:
+            for node_id in "abcd":
+                db.execute(
+                    "INSERT INTO constellation_nodes VALUES (?, ?, NULL, 0.15)",
+                    (node_id, f"isolated memory {node_id}"),
+                )
+                db.execute(
+                    "INSERT INTO constellation_node_meta VALUES (?, 'old', 1, 1, 0, ?, ?, 2)",
+                    (node_id, now, now),
+                )
+        result = SleepCycleEngine(self.store, FakeProvider()).run()
+        self.assertEqual(result.nodes_forgotten, 0)
+        self.assertEqual(result.patch["forgetting_policy"]["stale_min"], 5)
+        self.assertTrue(set(result.patch["isolated_nodes_log"]).isdisjoint(result.patch["remove_nodes"]))
+        self.assertEqual(result.patch["fragmentation_report"]["num_nodes"], 4)
 
     def test_strong_edge_protects_stale_low_value_nodes(self) -> None:
         now = datetime.now(timezone.utc).isoformat()

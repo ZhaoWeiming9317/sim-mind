@@ -103,6 +103,13 @@ class SleepStore:
             rows = db.execute("SELECT * FROM constellation_node_meta").fetchall()
         return {row["node_id"]: dict(row) for row in rows}
 
+    def latest_fragmentation_report(self) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT report_json FROM fragmentation_reports ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        return json.loads(row["report_json"]) if row else None
+
     def prior_session_nodes(self) -> dict[str, tuple[int, str, float]]:
         with self._connect() as db:
             rows = db.execute("""

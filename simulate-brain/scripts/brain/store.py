@@ -81,6 +81,16 @@ class BrainStore:
                     rationale TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY(source, target, edge_type)
                 );
+                CREATE TABLE IF NOT EXISTS constellation_node_meta (
+                    node_id TEXT PRIMARY KEY,
+                    source_session TEXT NOT NULL,
+                    source_tick INTEGER NOT NULL,
+                    repetition INTEGER NOT NULL DEFAULT 1,
+                    access_count INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    stale_cycles INTEGER NOT NULL DEFAULT 0
+                );
                 CREATE TABLE IF NOT EXISTS adaptive_story (
                     session_id TEXT NOT NULL,
                     tick INTEGER NOT NULL,
@@ -102,6 +112,13 @@ class BrainStore:
                 CREATE INDEX IF NOT EXISTS idx_sleep_outbox_status ON sleep_outbox(status, id);
                 """
             )
+            meta_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(constellation_node_meta)")
+            }
+            if "stale_cycles" not in meta_columns:
+                db.execute(
+                    "ALTER TABLE constellation_node_meta ADD COLUMN stale_cycles INTEGER NOT NULL DEFAULT 0"
+                )
 
     def create_run(self, record: RunRecord) -> None:
         now = _now()
@@ -261,6 +278,20 @@ class BrainStore:
             [MemoryEdge(**dict(row)) for row in edges],
         )
 
+    def record_constellation_access(self, node_ids: list[str]) -> int:
+        """Record graph nodes actually injected into an online cognitive tick."""
+        unique_ids = list(dict.fromkeys(node_id for node_id in node_ids if node_id))
+        if not unique_ids:
+            return 0
+        placeholders = ",".join("?" for _ in unique_ids)
+        with self._connect() as db:
+            return db.execute(
+                f"""UPDATE constellation_node_meta
+                SET access_count=access_count+1, updated_at=?
+                WHERE node_id IN ({placeholders})""",
+                [_now(), *unique_ids],
+            ).rowcount
+
     def import_constellation(self, document: dict[str, Any], replace: bool = False) -> dict[str, int]:
         """Explicit offline/admin write path; adaptive ticks never call this method."""
         from .topology import INSPIRATION_EDGE_TYPES
@@ -285,6 +316,7 @@ class BrainStore:
                     raise ValueError("constellation edge endpoints must reference existing nodes")
             if replace:
                 db.execute("DELETE FROM constellation_edges")
+                db.execute("DELETE FROM constellation_node_meta")
                 db.execute("DELETE FROM constellation_nodes")
             for node in nodes:
                 db.execute(
@@ -292,6 +324,14 @@ class BrainStore:
                     VALUES (?, ?, ?, ?) ON CONFLICT(node_id) DO UPDATE SET
                     summary=excluded.summary, community=excluded.community, importance=excluded.importance""",
                     (node["node_id"], node["summary"], node.get("community"), float(node.get("importance", 0.5))),
+                )
+                db.execute(
+                    """INSERT INTO constellation_node_meta(
+                        node_id, source_session, source_tick, repetition, access_count,
+                        created_at, updated_at, stale_cycles
+                    ) VALUES (?, 'admin_import', 0, 1, 0, ?, ?, 0)
+                    ON CONFLICT(node_id) DO UPDATE SET updated_at=excluded.updated_at""",
+                    (node["node_id"], _now(), _now()),
                 )
             for edge in edges:
                 db.execute(

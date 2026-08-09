@@ -55,6 +55,11 @@ CAPABILITIES: dict[str, Capability] = {
          "state.activation_history"),
         ("evidence.signal", "evidence.raw"), "broadcast+self_select",
     ),
+    "evidence_scorer": Capability(
+        "evidence_scorer", "evidence_gate", Pool.PRE_BROADCAST,
+        ("evidence.raw", "spotlight.selected", "state.core_self", "state.stm"),
+        ("evidence.assessment",), "retriever_active",
+    ),
     "pd_phase0": Capability(
         "pd_phase0", "pre_broadcast", Pool.PRE_BROADCAST,
         ("spotlight.selected", "state.core_self"), ("think.dimension_map",), "active",
@@ -126,7 +131,8 @@ CAPABILITIES: dict[str, Capability] = {
     "reporter": Capability(
         "reporter", "post_response", Pool.CHAIN,
         ("input.user_query", "arbitration.W_t", "arbitration.GVU_Fitness_Score",
-         "evidence.selected", "grounding.audit", "think.candidates", "think.challenges"),
+         "evidence.selected", "grounding.audit", "think.candidates", "think.challenges",
+         "drift.verdict", "drift.brief"),
         ("report.raw",), "verdict=RESPONSE",
     ),
 }

@@ -13,6 +13,7 @@ Reimplement the prototype without collapsing its cognitive mechanisms. Simplify 
 | Workspace blackboard | Agents communicate only through declared read/write keys | Use a typed per-tick Workspace; construct an allowlisted projection for every role from the Registry |
 | Persistent state | Cross-tick signals survive independently from the ephemeral Workspace | Persist STM, entropy, competition logs, re-entry coalitions, collision debris, grounding challenges, and lateral carry-forward by session |
 | Attention competition | Selected, peripheral, and discarded representations have different precision and lifecycles | Preserve Cowan capacity buckets and peripheral directed-retrieval cues |
+| Evidence competition | Retrieved items are independently scored for current-focus relevance and direct contradiction with STM | Use an isolated Evidence Scorer, then deterministic capacity buckets and evidence-vs-belief collision routing |
 | Generator/Challenger collision | Constructive and destructive views are independently produced before direct collision | Run isolated Round 1, then exchange only complete structured outputs in Collision Round |
 | Emergent spawn | A collision may create a candidate not reducible to either initial side | Preserve collision spawns, provenance, concession verification, and orphan carry-forward |
 | Pattern Detector phases | Problem dimensions, observed patterns, coverage, and fusion are different operations | Preserve Phase 0, Round 1, Phase 1.5, and Phase 1.5b as separate calls/rules |
@@ -22,10 +23,10 @@ Reimplement the prototype without collapsing its cognitive mechanisms. Simplify 
 | Lateral causality | Agent signals can alter another agent within or across ticks | Preserve bounded lateral signals, reactivation, and previous-lateral-edge carry-forward |
 | Collision lifecycle | Divergent/convergent mode reflects whether ideas are still changing | Bound and apply Critic's productive-collision count over the verified battlefield; keep cold/active FSM |
 | Re-entry | Evaluation can causally alter later generation and challenge behavior | Preserve bounded Critic back-edge and adversarial cross-tick coalitions |
-| Grounding | Unsupported or omitted assertions become future adversarial material | Preserve mechanical pointer checks and next-tick Challenger ablation/omission attacks |
+| Grounding | Unsupported or omitted assertions become future adversarial material | Preserve mechanical pointer checks, critical contradiction omission scans, a non-blocking probe below 0.6 grounding, and next-tick Challenger attacks |
 | Offline memory bridge | Only accepted, grounded online results may become consolidation inputs | Isolated Memory Encoder emits story/candidate; atomically publish a versioned sleep outbox without touching the LTM graph |
 | Fragmentation self-repair | Disconnected memory communities should perturb online search without fabricating knowledge | Sleep-cycle publishes weighted community status; severe fragmentation forces divergence and one volatile cross-community diversity probe |
-| LTM ownership | Online cognition reads LTM and emits candidates; it never commits LTM changes | Keep adaptive Tick read-only; permit mutation only through explicit offline/admin import until sleep-cycle owns the new store |
+| LTM ownership | Online cognition reads graph content and emits candidates; it never commits concepts or edges | Keep adaptive Tick graph-content read-only; allow only access-count telemetry, explicit offline/admin import, and sleep-cycle mutation |
 | Delayed commitment | Convergent absolute claims can be withheld when type/magnitude is confused | Preserve DCM and THINK_MORE write restrictions |
 
 ## Two topologies

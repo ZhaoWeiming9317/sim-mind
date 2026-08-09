@@ -84,7 +84,8 @@ class FakeProvider:
             cues = [item.get("headline", "") for item in peripheral] + [item.get("text", "") for item in debris]
             memories = workspace.get("ltm", {}).get("memories", [])
             evidence = [{
-                "title": item.get("summary", "memory"), "source": "LTM",
+                "title": item.get("summary", "memory"),
+                "source": f"LTM:{item.get('memory_id', 'unknown')}",
                 "finding": item.get("summary", ""), "direction": "neutral",
                 "cue": cues[0] if cues else "focus",
             } for item in memories[:5]]
@@ -93,6 +94,15 @@ class FakeProvider:
                 "signal": {"relevance": relevance, "headline": "directed evidence" if relevance == 3 else "no retrieval target"},
                 "evidence": evidence if relevance == 3 else None,
             }
+        elif kind == "evidence_scorer":
+            raw = workspace.get("evidence", {}).get("raw", [])
+            stm = workspace.get("state", {}).get("stm", [])
+            data = {"assessment": [{
+                "evidence_index": index,
+                "evidence_relevance": 3,
+                "contradiction_score": -3,
+                "contradicted_stm_index": None,
+            } for index, _ in enumerate(raw)]}
         elif kind in {"generator", "generator_reentry"}:
             data = {"signal": {"relevance": 3, "headline": "constructive paths"}, "candidates": [
                 {"title": "typed workspace", "summary": "isolate context by schema", "dimension": "structure", "provenance": ["spotlight"]},

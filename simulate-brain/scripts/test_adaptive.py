@@ -125,6 +125,34 @@ class AdaptiveEngineTests(unittest.TestCase):
             self.assertEqual(provider.kinds[-1], "intent_drift")
             self.assertNotIn("generator", provider.kinds)
 
+    def test_intent_brief_back_continues_tick_and_reaches_report(self) -> None:
+        class BriefingProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.kinds = []
+
+            def generate(self, system, payload, schema=None):
+                self.kinds.append(payload.get("kind"))
+                if payload.get("kind") == "intent_drift":
+                    return GenerationResult({
+                        "focus_coherence": -3, "focus_drift": 1,
+                        "verdict": "brief-back", "signal": "intent_ambiguous",
+                        "brief": "以下分析按同一目标下的两个并行子问题处理。",
+                    })
+                return super().generate(system, payload, schema)
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            AdaptiveEngine(FakeProvider(), store=store).run("establish frame", "brief-session")
+            provider = BriefingProvider()
+            result = AdaptiveEngine(provider, store=store).run(
+                "compare both branches without changing the goal", "brief-session",
+            )
+        self.assertEqual(result.status, "completed")
+        self.assertIn("generator", provider.kinds)
+        self.assertIn("意图对齐", result.report)
+        self.assertIn("两个并行子问题", result.report)
+
     def test_belief_revision_and_unresolved_tension_reenter_next_tick(self) -> None:
         class FeedbackProvider(FakeProvider):
             def generate(self, system, payload, schema=None):
@@ -230,6 +258,10 @@ class AdaptiveEngineTests(unittest.TestCase):
             while state["status"] == "waiting":
                 job = state["job"]
                 seen_jobs.append(job["job_id"])
+                if job["kind"] == "retriever":
+                    self.assertIn(
+                        "native_external_retrieval", job["dispatch"]["required_capabilities"]
+                    )
                 generated = executor.generate(job["system"], job["payload"], job["schema"])
                 state = submit_host_result(store, state["run_id"], job["job_id"], generated.data)
             self.assertEqual(state["status"], "completed")
@@ -265,6 +297,79 @@ class AdaptiveEngineTests(unittest.TestCase):
         self.assertIn("# ", result.report)
         self.assertEqual(result.workspace["report"]["final"], result.report)
 
+    def test_evidence_scorer_routes_direct_belief_collision_to_generator(self) -> None:
+        class ContradictingEvidenceProvider(FakeProvider):
+            def generate(self, system, payload, schema=None):
+                if payload.get("kind") == "retriever":
+                    return GenerationResult({
+                        "signal": {"relevance": 3, "headline": "new contrary evidence"},
+                        "evidence": [{
+                            "title": "contrary result", "source": "https://example.test/result",
+                            "finding": "the prior conclusion fails", "direction": "oppose", "cue": "focus",
+                        }],
+                    })
+                if payload.get("kind") == "evidence_scorer":
+                    return GenerationResult({"assessment": [{
+                        "evidence_index": 0, "evidence_relevance": 3,
+                        "contradiction_score": 3, "contradicted_stm_index": 0,
+                    }]})
+                return super().generate(system, payload, schema)
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = BrainStore(Path(directory) / "brain.db")
+            state = {
+                "tick": 1,
+                "core_self": {"focus": "prior", "constraints": []},
+                "entropy": {"current_mode": "divergent", "collision_fsm_state": "cold", "convergent_streak": 0},
+                "working_memory": {
+                    "stm": [{"tick": 1, "W_t_summary": "the prior conclusion holds"}],
+                    "competition_log": [], "reentrant_coalitions": [], "collision_debris": [],
+                    "prev_lateral_edges": [], "grounding_unverified": [], "activation_history": [],
+                    "ltm_candidates": [],
+                },
+            }
+            store.save_adaptive_session("belief", state)
+            result = AdaptiveEngine(ContradictingEvidenceProvider(), store=store).run(
+                "recheck the prior conclusion", "belief",
+            )
+        collision = result.workspace["evidence"]["collision_pair"]
+        self.assertEqual(result.status, "completed")
+        self.assertLessEqual(result.model_calls, 28)
+        self.assertEqual(collision["conflict_type"], "evidence_vs_belief")
+        self.assertTrue(result.workspace["grounding"]["audit"]["probe_triggered"])
+        self.assertTrue(any(
+            item["ref"] == "evidence:0"
+            for item in result.workspace["grounding"]["audit"]["omissions"]
+        ))
+        self.assertIn("接地验证", result.report)
+        self.assertTrue(any(
+            edge["source"] == "evidence_scorer" and edge["target"] == "generator"
+            for edge in result.cognitive_topology
+        ))
+
+    def test_constellation_injection_increments_access_count(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "brain.db"
+            store = BrainStore(path)
+            store.import_constellation({
+                "nodes": [
+                    {"node_id": "seed", "summary": "agent boundary", "community": 1},
+                    {"node_id": "spark", "summary": "immune selection", "community": 2},
+                ],
+                "edges": [{
+                    "source": "seed", "target": "spark", "edge_type": "REM_dream",
+                    "strength": 0.8, "rationale": "remote analogy",
+                }],
+            })
+            AdaptiveEngine(FakeProvider(), store=store).run(
+                "agent boundary", "access", memory_seed_ids=["seed"],
+            )
+            with sqlite3.connect(path) as db:
+                counts = dict(db.execute(
+                    "SELECT node_id, access_count FROM constellation_node_meta"
+                ).fetchall())
+        self.assertEqual(counts, {"seed": 1, "spark": 1})
+
     def test_constellation_probe_reaches_generator_workspace(self) -> None:
         constellation = MemoryConstellation(
             [MemoryNode("seed", "agent isolation", 1), MemoryNode("spark", "immune antagonism", 2)],
@@ -278,7 +383,7 @@ class AdaptiveEngineTests(unittest.TestCase):
         self.assertTrue(probe["cross_community"])
         self.assertEqual(probe["seed_id"], "seed")
         self.assertEqual(result.workspace["evidence"]["signal"]["relevance"], 3)
-        self.assertEqual(result.workspace["evidence"]["selected"][0]["source"], "LTM")
+        self.assertEqual(result.workspace["evidence"]["selected"][0]["source"], "LTM:seed")
 
     def test_budget_failure_is_explicit(self) -> None:
         result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=3)

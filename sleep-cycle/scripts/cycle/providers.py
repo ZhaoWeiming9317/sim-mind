@@ -25,17 +25,20 @@ class FakeProvider:
     ) -> GenerationResult:
         self.calls += 1
         if payload["kind"] == "rem_dream":
+            prefix = "[re-entry] " if payload.get("reentry") else ""
             hypotheses = [{
                 "hypothesis_id": f"hyp-{index}", "probe_id": probe["probe_id"],
                 "from_id": probe["from_id"], "to_id": probe["to_id"],
-                "association_type": "shared hidden constraint",
-                "rationale": f"Both memories reorganize around {probe['trigger']}.",
+                "association_type": "related_to",
+                "rationale": f"{prefix}Both memories reorganize around {probe['trigger']}.",
             } for index, probe in enumerate(payload["probes"])]
             data = {"hypotheses": hypotheses}
         elif payload["kind"] == "rem_judge":
             data = {"assessments": [{
-                "hypothesis_id": item["hypothesis_id"], "score": 3,
+                "hypothesis_id": item["hypothesis_id"],
+                "semantic_plausibility": 3, "novelty": 3, "actionability": 1,
                 "reason": "specific endpoint relation with a testable shared constraint",
+                "dh_reason": None,
             } for item in payload["hypotheses"]]}
         else:
             raise ValueError(f"unknown fake REM phase: {payload['kind']}")

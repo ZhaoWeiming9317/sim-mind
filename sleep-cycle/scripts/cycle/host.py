@@ -17,7 +17,7 @@ OWNER = "sleep-cycle"
 
 def start_host_run(
     store: SleepStore, session_id: str | None = None, limit: int = 100,
-    dry_run: bool = False, max_model_calls: int = 2,
+    dry_run: bool = False, max_model_calls: int = 4,
 ) -> dict[str, Any]:
     protocol = HostProtocol(store.path)
     run_id = protocol.create(OWNER, {

@@ -47,7 +47,7 @@ Run states are `created`, `running`, `completed`, and `failed`. SQLite contains:
 
 The runtime never writes the prototype databases. The cognitive causal topology, memory constellation topology, and observability events are separate data classes/stores and must not be conflated.
 
-`constellation_nodes` and `constellation_edges` persist the controlled-serendipity graph. The active runtime is read-only over these tables. The explicit `constellation import` command is the offline/admin write boundary and validates inspiration edge types, strengths, and endpoints before committing.
+`constellation_nodes` and `constellation_edges` persist the controlled-serendipity graph. The active runtime is read-only over graph content; it only increments `constellation_node_meta.access_count` for nodes actually injected as seeds or topology probes. The explicit `constellation import` command is the offline/admin graph-write boundary and validates inspiration edge types, strengths, and endpoints before committing.
 
 `adaptive_story` stores self-contained episodic entries. `sleep_outbox` is the versioned, transactional bridge to offline consolidation. Each RESPONSE commits adaptive session state, story, and one `schema_version=1` outbox item in the same SQLite transaction. Memory Encoder owns semantic reuse judgment; deterministic code owns source-pointer validation and envelope construction. Skip and THINK_MORE never enqueue an item.
 
@@ -55,7 +55,7 @@ The adaptive runtime reads the latest sleep-cycle fragmentation report. `severel
 
 ## Model contract
 
-The default host-neutral protocol persists a run and exposes exactly one pending model job at a time. Each job contains `dispatch`, `system`, allowlisted `payload`, and required JSON `schema`. The main agent must obey `dispatch`, delegate the job to a fresh isolated subagent, and submit only its result. Deterministic replay consumes completed jobs in sequence and stops at the next pending job. A host without isolated subagents must report full mode unsupported rather than perform the role in the main context.
+The default host-neutral protocol persists a run and exposes exactly one pending model job at a time. Each job contains `dispatch`, `system`, allowlisted `payload`, and required JSON `schema`. The main agent must obey `dispatch`, pass its `required_capabilities` to a fresh isolated subagent, and submit only its result. Retriever declares `native_external_retrieval`; a host that cannot supply it must not invent evidence. Deterministic replay consumes completed jobs in sequence and stops at the next pending job. A host without the declared capabilities must report full mode unsupported rather than perform the role in the main context.
 
 In-process adapters used by tests implement `generate(system, payload, schema) -> GenerationResult`. Results contain structured data and optional normalized token usage.
 

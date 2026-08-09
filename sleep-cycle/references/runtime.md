@@ -12,20 +12,23 @@ Skip rows without an LTM candidate for graph construction, but consume them on a
 2. Create stable node IDs from summary hashes or reinforce the closest lexical match.
 3. Scale all edge strengths by `0.8`.
 4. Add `related_to` reinforcement between distinct adjacent accepted memories from the same session.
-5. Cap strengths at `0.4` and remove edges below `0.02`.
-6. Atomically upsert graph changes and mark the exact input rows consumed.
+5. When normalized importance spans at least two discrete levels, add a separate Phase II transition increment to those temporal pairs; this flag also widens REM traversal.
+6. Cap strengths at `0.4` and remove edges below `0.02`.
+7. Atomically upsert graph changes and mark the exact input rows consumed.
 
 NREM must not generate semantic associations.
 
-Before NREM weighting, deduplicate per-session activation history and estimate cross-tick conditional agent activation. Persist the auditable CD edge list in the patch and cap its global Hebbian weight correction at `0.1`. Treat it as a selection-topology signal, never as proof of semantic causality.
+Before NREM weighting, deduplicate per-session activation history and estimate cross-tick conditional agent activation. For each same-session temporal memory edge, match its two tick vectors to concrete source/target Agent pairs and apply only the strongest corresponding CTE, capped at a `0.1` boost. Persist both the CD graph and applied edge corrections in the patch. Treat this as a selection-topology signal, never as proof of semantic causality.
 
 ## REM
 
-1. Mechanically prioritize elimination-replay pairs, cross-community pairs, and topologically unconnected remote endpoints.
-2. Expose a bounded probe set as one host-neutral Dreamer job; run it in a fresh AI context. Hypotheses cannot add or alter endpoint IDs.
-3. Submit its JSON and expose a Judge job; run that in another fresh context with hypotheses plus an endpoint catalog, but no Dreamer transcript or episodic context.
-4. Accept only score `+3`; stabilize accepted associations as `REM_dream` (`0.08`) or `collision_dream` (`0.10`) edges.
-5. Commit accepted dream edges in the same transaction as NREM and outbox consumption. Any schema, endpoint, or budget failure leaves the entire batch pending.
+1. Select high-importance and community-representative seeds, then perform reproducible weighted walks with transition probability proportional to edge strength. NREM Phase II raises the maximum walk length from three to six.
+2. Prioritize elimination replay, non-adjacent endpoints from one path, and remote endpoints across paths. Every probe carries its traversed node IDs.
+3. Expose the bounded probes as one host-neutral Dreamer job in a fresh context. Hypotheses cannot add or alter endpoint IDs and must label associations `related_to` or `contradicts`.
+4. Run Judge in another fresh context with hypotheses plus endpoint catalog, but no Dreamer transcript or episodic context. Judge scores semantic plausibility, novelty, and actionability independently.
+5. Rejected hypotheses with a concrete `dh_reason` may trigger one replacement Dream call and one final Judge call; no second re-entry is possible. The normal path uses two calls and the re-entry path uses four.
+6. Stabilize accepted associations as `REM_dream` (`0.08`), `collision_dream` (`0.10`), or capped strong `contradicts` (`0.40`) edges.
+7. Commit accepted dream edges in the same transaction as NREM and outbox consumption. Any schema, endpoint, or budget failure leaves the entire batch pending.
 
 ## Community and fragmentation
 
@@ -40,7 +43,7 @@ simulate-brain reads only the latest report. Severe fragmentation forces diverge
 
 ## Forgetting
 
-Increment `stale_cycles` on every committed maintenance cycle and reset it when a node is reinforced. Remove a node only when all conditions hold: stale for at least three cycles, importance below `0.35`, repetition at most one, access count zero, and strongest projected edge below `0.05`. Remove incident edges and occurrence metadata in the same transaction. Reinforced and strongly connected memories are protected.
+Increment `stale_cycles` on every committed maintenance cycle and reset it when a node is reinforced. Under integrated memory, remove a node only when all conditions hold: stale for at least three cycles, importance below `0.35`, repetition at most one, access count zero, and strongest projected edge below `0.05`. Fragmentation score `0.3–0.6` tightens these deletion gates to `4/0.28/0.04`; severe fragmentation uses `5/0.20/0.02`. Persist the selected policy and the final post-REM isolated-node list in the patch. Remove incident edges and occurrence metadata in the same transaction. Reinforced, accessed, strongly connected, and fragmentation-protected memories survive.
 
 ## Stores
 

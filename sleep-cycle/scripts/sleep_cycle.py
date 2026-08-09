@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--json", action="store_true")
     run.add_argument("--provider", choices=["host", "fake"], default="host")
-    run.add_argument("--max-model-calls", type=int, default=2)
+    run.add_argument("--max-model-calls", type=int, default=4)
     sub.add_parser("inspect")
     resume = sub.add_parser("resume", help="resume a host-driven sleep run")
     resume.add_argument("--run-id", required=True)
@@ -67,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
             f"[NREM] inputs={result.input_count} candidates={result.candidate_count} "
             f"nodes={result.nodes_added_or_reinforced} edges={result.edges_reinforced} "
             f"REM={result.rem_edges}/{result.rem_hypotheses} calls={result.model_calls} "
+            f"reentry={result.rem_reentry_rounds} "
             f"pruned={result.edges_pruned} dry_run={result.dry_run}"
         )
     return 0 if result.status == "completed" else 1

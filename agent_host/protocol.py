@@ -85,15 +85,25 @@ class HostProtocol:
             "system": system, "payload": payload, "schema": schema,
             "dispatch": {
                 "mode": "fresh_isolated_subagent_required",
+                "required_capabilities": self._required_capabilities(row["kind"]),
                 "instruction": (
                     "Main agent: do not perform this cognitive role yourself. Delegate system, payload, and "
-                    "schema to a fresh isolated subagent with no prior role transcript, then submit only its "
+                    "schema to a fresh isolated subagent with no prior role transcript. Ensure that subagent "
+                    "has every capability listed in required_capabilities and pass those requirements along; "
+                    "if a required capability is unavailable, do not fabricate its result. Submit only the subagent's "
                     "schema-valid JSON result. If isolated subagents are unavailable, report that full mode is "
                     "unsupported; never merge the role into the main context."
                 ),
             },
         }
         return job, json.loads(row["response_json"]) if row["response_json"] else None
+
+    @staticmethod
+    def _required_capabilities(kind: str) -> list[str]:
+        capabilities = ["fresh_isolated_context", "schema_constrained_json"]
+        if kind == "retriever":
+            capabilities.append("native_external_retrieval")
+        return capabilities
 
     def submit(self, run_id: str, job_id: str, response: dict[str, Any]) -> None:
         if not isinstance(response, dict):

@@ -5,7 +5,7 @@ from typing import Any
 
 def format_report(
     raw: dict[str, Any] | None, audit: dict[str, Any] | None, verdict: str | None,
-    convergent_streak_warning: bool = False,
+    convergent_streak_warning: bool = False, drift_brief: str = "",
 ) -> str:
     """Assemble the Reporter's structured output into a human-readable markdown report.
 
@@ -15,6 +15,8 @@ def format_report(
     if not raw or not raw.get("summary"):
         return ""
     lines: list[str] = []
+    if drift_brief.strip():
+        lines.extend(["## 意图对齐", "", drift_brief.strip(), ""])
     title = str(raw.get("title", "")).strip()
     if title:
         lines.append(f"# {title}")
@@ -53,6 +55,11 @@ def format_report(
             refs = ", ".join(str(ref) for ref in assertion.get("support_refs", []))
             suffix = f" (refs: {refs})" if refs else ""
             lines.append(f"- {assertion.get('text', '')}{suffix}")
+    probe = (audit or {}).get("probe")
+    if (audit or {}).get("probe_triggered") and probe:
+        lines.extend(["", "## 接地验证", "", f"⚠️ {probe.get('message', '')}"])
+        for target in probe.get("targets", []):
+            lines.append(f"- {target}")
     if convergent_streak_warning:
         lines.extend([
             "", "## 共盲风险", "",

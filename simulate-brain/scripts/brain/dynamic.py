@@ -39,6 +39,6 @@ def validate_intent_drift(value: dict[str, Any]) -> str:
             f"intent drift verdict must be {expected} for coherence={coherence}, drift={drift}"
         )
     signal = value.get("signal")
-    if (expected == "ask-to-clarify") != (signal == "intent_ambiguous"):
-        raise DynamicSelectionError("intent_ambiguous signal must match ask-to-clarify")
+    if (expected in {"ask-to-clarify", "brief-back"}) != (signal == "intent_ambiguous"):
+        raise DynamicSelectionError("intent_ambiguous signal must match incoherent focus")
     return expected

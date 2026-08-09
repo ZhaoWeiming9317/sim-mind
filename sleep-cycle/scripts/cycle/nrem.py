@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections import defaultdict
 from typing import Any
 
 from .models import EdgeIncrement, NodePatch, NremPatch
+from .causal_density import local_edge_boost
 
 
 def build_nrem_patch(
     inputs: list[dict[str, Any]], existing_nodes: list[dict[str, Any]],
     prior_session_nodes: dict[str, tuple[int, str, float]],
-    cd_boost: float = 0.0,
+    causal_density: dict[str, Any] | None = None,
 ) -> NremPatch:
     patch = NremPatch(input_ids=[int(item["id"]) for item in inputs])
     node_index = {item["node_id"]: item for item in existing_nodes}
@@ -47,17 +49,48 @@ def build_nrem_patch(
             if left_id == right_id or right_tick <= left_tick:
                 continue
             replay_factor = (left_importance + right_importance) / 2
+            cd_boost, correction = local_edge_boost(
+                causal_density or {}, session_id, left_tick, right_tick,
+            )
             delta = 0.05 * left_importance * right_importance * (0.5 + 1.5 * replay_factor)
-            delta *= 1 + max(0.0, min(0.1, cd_boost))
+            delta *= 1 + cd_boost
             if delta > 0:
                 patch.edges.append(EdgeIncrement(
                     left_id, right_id, "related_to", round(delta, 6),
-                    f"NREM Hebbian adjacent ticks {left_tick}->{right_tick}; cd_boost={cd_boost:.3f}",
+                    f"NREM Phase I adjacent ticks {left_tick}->{right_tick}; cd_boost={cd_boost:.3f}",
                 ))
+                if correction is not None:
+                    causal_density.setdefault("applied_edges", []).append({
+                        **correction, "from_id": left_id, "to_id": right_id,
+                    })
 
-    levels = {round(node.importance, 1) for node in patch.nodes}
-    patch.phase2_activated = len(levels) >= 2
+    levels = [_importance_level(node.importance) for node in patch.nodes]
+    patch.phase2_activated = bool(levels) and max(levels) - min(levels) >= 0.5
+    if patch.phase2_activated:
+        by_session = {session: sorted(items) for session, items in accepted_by_session.items()}
+        for session_id, chain in by_session.items():
+            for left, right in zip(chain, chain[1:]):
+                left_tick, left_id, left_importance = left
+                right_tick, right_id, right_importance = right
+                if left_id == right_id or right_tick <= left_tick:
+                    continue
+                il_i, il_j = _importance_level(left_importance), _importance_level(right_importance)
+                replay_factor = (left_importance + right_importance) / 2
+                delta = 0.08 * il_i * il_j * (1 + 0.5 * math.sin(il_i)) * (0.5 + 1.5 * replay_factor)
+                if delta > 0:
+                    patch.edges.append(EdgeIncrement(
+                        left_id, right_id, "related_to", round(delta, 6),
+                        f"NREM Phase II transition ticks {left_tick}->{right_tick}",
+                    ))
     return patch
+
+
+def _importance_level(importance: float) -> float:
+    if importance >= 0.75:
+        return 1.0
+    if importance >= 0.4:
+        return 0.5
+    return 0.0
 
 
 def _validate_input(row: dict[str, Any], payload: dict[str, Any]) -> None:

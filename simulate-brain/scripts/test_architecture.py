@@ -17,6 +17,7 @@ from brain.grounding import audit_grounding
 from brain.gating import heartbeat_active
 from brain.dynamic import DynamicSelectionError, validate_intent_drift, validate_self_selection
 from brain.bridge import prepare_ltm_candidate
+from brain.evidence import gate_evidence
 
 
 class RecordingProvider:
@@ -51,6 +52,47 @@ class RegistryTests(unittest.TestCase):
                 "focus_coherence": 3, "focus_drift": 1,
                 "verdict": "ask-to-clarify", "signal": "intent_ambiguous",
             })
+
+    def test_brief_back_preserves_ambiguity_signal_without_clarify_exit(self) -> None:
+        self.assertEqual(validate_intent_drift({
+            "focus_coherence": -3, "focus_drift": 1,
+            "verdict": "brief-back", "signal": "intent_ambiguous",
+        }), "brief-back")
+        with self.assertRaises(DynamicSelectionError):
+            validate_intent_drift({
+                "focus_coherence": -3, "focus_drift": 1,
+                "verdict": "brief-back", "signal": None,
+            })
+
+
+class EvidenceGateTests(unittest.TestCase):
+    def test_direct_contradiction_becomes_collision_anchor(self) -> None:
+        raw = [
+            {"title": "new study", "source": "https://example.test/study", "finding": "B", "direction": "oppose", "cue": "focus"},
+            {"title": "aside", "source": "https://example.test/aside", "finding": "C", "direction": "neutral", "cue": "focus"},
+        ]
+        assessment = [
+            {"evidence_index": 0, "evidence_relevance": 3, "contradiction_score": 3, "contradicted_stm_index": 0},
+            {"evidence_index": 1, "evidence_relevance": 1, "contradiction_score": -3, "contradicted_stm_index": None},
+        ]
+        selected, peripheral, collision = gate_evidence(
+            raw, assessment, [{"tick": 4, "W_t_summary": "A"}],
+        )
+        self.assertEqual(selected[0]["contradiction_score"], 3)
+        self.assertEqual(peripheral, [{"headline": "aside", "level": 1}])
+        self.assertEqual(collision["challenger"], "A")
+        self.assertEqual(collision["contradicted_tick"], 4)
+        self.assertEqual(collision["conflict_type"], "evidence_vs_belief")
+
+    def test_assessment_must_cover_each_evidence_exactly_once(self) -> None:
+        with self.assertRaises(ValueError):
+            gate_evidence(
+                [{"title": "a"}, {"title": "b"}],
+                [
+                    {"evidence_index": 0, "evidence_relevance": 3, "contradiction_score": -3},
+                    {"evidence_index": 0, "evidence_relevance": 3, "contradiction_score": -3},
+                ], [],
+            )
 
 
 class WorkspaceIsolationTests(unittest.TestCase):
@@ -307,6 +349,20 @@ class GroundingAuditTests(unittest.TestCase):
         self.assertEqual({item["type"] for item in result["unverified"]}, {
             "unsupported_assertion", "grounding_omission",
         })
+        self.assertTrue(result["probe_triggered"])
+        self.assertEqual(result["grounding_rate"], 0.0)
+        self.assertIn("下一轮", result["probe"]["message"])
+
+    def test_critical_contradictory_evidence_is_mechanically_scanned(self) -> None:
+        catalog = [{
+            "ref": "evidence:0", "source": "evidence", "text": "contrary result", "critical": True,
+        }]
+        result = audit_grounding({
+            "assertions": [{"assertion_id": "a", "text": "claim", "support_refs": []}],
+            "omission_candidates": [],
+        }, catalog, tick=2)
+        self.assertEqual(result["omissions"][0]["ref"], "evidence:0")
+        self.assertTrue(result["probe_triggered"])
 
 
 class TickBoundaryTests(unittest.TestCase):

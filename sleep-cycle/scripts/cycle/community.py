@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import math
 from typing import Any
 
 from .models import NremPatch
@@ -125,6 +126,15 @@ def _report(
     communities = len(counts)
     nodes = len(assignments)
     largest_share = max(counts.values(), default=0) / nodes if nodes else 0.0
+    sizes = sorted(counts.values(), reverse=True)
+    if communities <= 1:
+        fragmentation_score = 0.0
+    else:
+        average = sum(sizes) / communities
+        variance = sum((size - average) ** 2 for size in sizes) / communities
+        imbalance = min(math.sqrt(variance) / average if average else 0.0, 2.0) / 2.0
+        range_score = 1 - sizes[-1] / sizes[0] if sizes and sizes[0] else 0.0
+        fragmentation_score = min(1.0, 0.5 * communities / max(nodes, 1) + 0.3 * imbalance + 0.2 * range_score)
     if nodes >= 4 and edge_count == 0:
         status = "severely_fragmented"
     elif nodes < 4:
@@ -139,6 +149,7 @@ def _report(
         "status": status, "num_nodes": nodes, "num_edges": edge_count,
         "num_communities": communities, "modularity": modularity,
         "largest_community_share": round(largest_share, 6),
+        "community_sizes": sizes, "fragmentation_score": round(fragmentation_score, 6),
         "cross_community_edges": cross_edges,
         "community_assignments": assignments,
     }

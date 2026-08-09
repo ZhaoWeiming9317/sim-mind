@@ -34,6 +34,8 @@ class NremPatch:
     community_assignments: dict[str, int] = field(default_factory=dict)
     fragmentation_report: dict[str, Any] = field(default_factory=dict)
     causal_density: dict[str, Any] = field(default_factory=dict)
+    forgetting_policy: dict[str, Any] = field(default_factory=dict)
+    isolated_nodes_log: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -53,6 +55,7 @@ class SleepResult:
     model_calls: int = 0
     rem_hypotheses: int = 0
     rem_edges: int = 0
+    rem_reentry_rounds: int = 0
     nodes_forgotten: int = 0
     fragmentation_status: str = "insufficient_data"
     community_count: int = 0

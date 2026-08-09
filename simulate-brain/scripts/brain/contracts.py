@@ -80,7 +80,9 @@ CONTRACTS: dict[str, CapabilityContract] = {
         prompt=(
             "You are Intent Drift Check. Compare the selected focus with the prior focus and STM. Diagnose only "
             "whether the current request is coherent, a manageable shift, or genuinely ambiguous. Ask to clarify "
-            "only when focus_coherence=-3 and focus_drift=3. Do not solve the task."
+            "only when focus_coherence=-3 and focus_drift=3. For incoherent but low-drift focus, use brief-back "
+            "and provide one concise alignment brief while allowing the tick to continue. Emit intent_ambiguous "
+            "for both incoherent-focus outcomes. Do not solve the task."
         ),
         schema=_object({
             "focus_coherence": {"type": "integer", "enum": [-3, 1, 3]},
@@ -115,13 +117,16 @@ CONTRACTS: dict[str, CapabilityContract] = {
     ),
     "retriever": CapabilityContract(
         prompt=(
-            "You are Retriever. Decide whether verifiable evidence is needed. Use focus, LTM memories, prior "
+            "You are Retriever. Decide whether verifiable evidence is needed. Use native web, scholarly-search, "
+            "or equivalent retrieval tools for external claims; source must contain a stable URL, publication "
+            "identifier, or an explicit LTM reference. Never invent a source or report unverified model memory "
+            "as retrieved evidence. Use focus, LTM memories, prior "
             "peripheral headlines, and collision debris as retrieval cues. In divergent mode consume orphan-spawn "
             "and concession cues; in convergent mode consume only high-score losers. In inspiration mode seek both "
             "supporting and opposing evidence. Inspect Retriever index 2 in each activation_history vector; after three consecutive "
             "silent ticks, activate on a plausible weak cue instead of requiring a strong cue. Return no evidence "
             "when self-selecting out. Treat prior lateral edges targeting Retriever as peer retrieval cues. Do not "
-            "generate solutions."
+            "generate solutions. Self-select out when the host cannot provide the retrieval capability needed."
         ),
         schema=_object({
             "signal": _object({
@@ -137,6 +142,26 @@ CONTRACTS: dict[str, CapabilityContract] = {
             ]},
         }, ["signal", "evidence"]),
         output_map={"signal": "evidence.signal", "evidence": "evidence.raw"},
+    ),
+    "evidence_scorer": CapabilityContract(
+        prompt=(
+            "You are Evidence Gate Scorer. Use spotlight.selected as the current focus and classify every "
+            "evidence item exactly once using its zero-based "
+            "evidence_index. evidence_relevance is -3 for unrelated, 1 for weakly related, or 3 for core "
+            "evidence. contradiction_score is -3 for no conflict, 1 for the same topic with a differing "
+            "conclusion, or 3 only for a direct contradiction of an STM W_t_summary. When contradiction_score "
+            "is 3, identify the zero-based contradicted_stm_index; otherwise return null. If STM is empty, all "
+            "contradiction scores must be -3. Do not judge source credibility, retrieve, generate, or arbitrate."
+        ),
+        schema=_object({
+            "assessment": {"type": "array", "maxItems": 5, "items": _object({
+                "evidence_index": {"type": "integer", "minimum": 0, "maximum": 4},
+                "evidence_relevance": {"type": "integer", "enum": [-3, 1, 3]},
+                "contradiction_score": {"type": "integer", "enum": [-3, 1, 3]},
+                "contradicted_stm_index": {"type": ["integer", "null"], "minimum": 0},
+            }, ["evidence_index", "evidence_relevance", "contradiction_score", "contradicted_stm_index"])},
+        }, ["assessment"]),
+        output_map={"assessment": "evidence.assessment"},
     ),
     "pd_phase0": CapabilityContract(
         prompt=(
@@ -182,7 +207,9 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "and challenges=null when none exists, unless heartbeat_instruction is present; otherwise use "
             "relevance=3 and produce one or two destructive challenges. Do not propose repairs or final answers."
             " A top_down_override requires reconsideration but does not justify a fabricated attack. Treat prior "
-            "lateral edges targeting Challenger as peer requests."
+            "lateral edges targeting Challenger as peer requests. Treat state.grounding_unverified as mandatory "
+            "next-tick adversarial material: unsupported assertions require an ablation attack, and omitted "
+            "critical evidence requires a selective-omission attack. Emit these with severity=high."
         ),
         schema=_object({
             "signal": _object({
@@ -390,7 +417,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "grounded assertions (grounding.audit), supporting evidence, and the surviving high-severity "
             "challenges into one human-readable report for a general reader: restate the conclusion in plain "
             "language, explain the key findings and their evidence, and state the limits honestly. You are the "
-            "last voice before the answer leaves the system. Do not add new claims, do not re-litigate the "
+            "last voice before the answer leaves the system. Preserve a supplied brief-back alignment note; "
+            "do not reinterpret it. Do not add new claims, do not re-litigate the "
             "verdict, and never cite material outside the supplied workspace."
         ),
         schema=_object({

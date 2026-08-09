@@ -180,6 +180,10 @@ class AdaptiveEngine:
                     seeds, [item["memory_id"] for item in topological_items], limit=1,
                 ))
             workspace.write("ltm.topological", topological_items)
+            if self.store:
+                self.store.record_constellation_access(
+                    [*seeds, *(item["memory_id"] for item in topological_items)]
+                )
             if topological_items:
                 topology.add(CognitiveEdge("memory_constellation", "generator", "retrieval_cue", tick, {
                     "probe_count": len(topological_items), "seed_ids": seeds,
@@ -201,10 +205,23 @@ class AdaptiveEngine:
             retriever_active = validate_self_selection(
                 workspace.read("evidence.signal", {}), workspace.read("evidence.raw"), "retriever",
             )
-            evidence_selected, evidence_peripheral = gate_evidence(workspace.read("evidence.raw") or [])
+            if retriever_active:
+                spend(dispatcher.execute("evidence_scorer", contract("evidence_scorer"), workspace, tick=tick))
+                evidence_selected, evidence_peripheral, evidence_collision = gate_evidence(
+                    workspace.read("evidence.raw") or [], workspace.read("evidence.assessment", []),
+                    workspace.read("state.stm", []),
+                )
+            else:
+                workspace.write("evidence.assessment", [])
+                evidence_selected, evidence_peripheral, evidence_collision = [], [], None
             workspace.write("evidence.selected", evidence_selected)
             workspace.write("evidence.peripheral", evidence_peripheral)
-            workspace.write("evidence.collision_pair", None)
+            workspace.write("evidence.collision_pair", evidence_collision)
+            if evidence_collision:
+                topology.add(CognitiveEdge("evidence_scorer", "generator", "collision", tick, {
+                    "conflict_type": "evidence_vs_belief",
+                    "contradicted_tick": evidence_collision.get("contradicted_tick"),
+                }))
 
             spend(dispatcher.execute("pd_phase0", contract("pd_phase0"), workspace, tick=tick))
             heartbeat = heartbeat_active(workspace.read("state.competition_log", []))
@@ -377,9 +394,20 @@ class AdaptiveEngine:
                     activation[target] = validate_self_selection(
                         workspace.read("evidence.signal", {}), workspace.read("evidence.raw"), "retriever",
                     )
-                    selected, peripheral = gate_evidence(workspace.read("evidence.raw") or [])
+                    if activation["retriever"]:
+                        spend(dispatcher.execute(
+                            "evidence_scorer", contract("evidence_scorer"), workspace, tick=tick,
+                        ))
+                        selected, peripheral, evidence_collision = gate_evidence(
+                            workspace.read("evidence.raw") or [], workspace.read("evidence.assessment", []),
+                            workspace.read("state.stm", []),
+                        )
+                    else:
+                        workspace.write("evidence.assessment", [])
+                        selected, peripheral, evidence_collision = [], [], None
                     workspace.write("evidence.selected", selected)
                     workspace.write("evidence.peripheral", peripheral)
+                    workspace.write("evidence.collision_pair", evidence_collision)
                 elif target in {"generator", "challenger"}:
                     spec = next(item for item in capabilities_for_phase("broadcast") if item.name == target)
                     spend(dispatcher.execute(
@@ -521,6 +549,8 @@ class AdaptiveEngine:
                 report_text = format_report(
                     workspace.read("report.raw", {}), grounding_audit, verdict,
                     bool(workspace.read("signals.convergent_streak_warning", False)),
+                    workspace.read("drift.brief", "")
+                    if workspace.read("drift.verdict") == "brief-back" else "",
                 )
                 workspace.write("report.final", report_text)
             else:
