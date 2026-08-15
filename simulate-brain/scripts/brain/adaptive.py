@@ -9,6 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from agent_host import PendingModelJob
 
 from .collision import merge_collision
+from .collision_sources import (
+    build_collision_anchors, build_post_broadcast_anchors,
+    validate_anchor_participation, validate_anchor_responses,
+    validate_collision_closure,
+)
 from .causal import apply_fusion, has_causal_signal, validate_graph
 from .competition import apply_spotlight_competition
 from .coverage import compute_dimension_coverage
@@ -222,6 +227,17 @@ class AdaptiveEngine:
             spend(dispatcher.execute("pd_phase0", contract("pd_phase0"), workspace, tick=tick))
             heartbeat = heartbeat_active(workspace.read("state.competition_log", []))
             workspace.write("signals.heartbeat_active", heartbeat)
+            collision_anchors = build_collision_anchors(
+                workspace.read("think.frame_assessment", {}),
+                workspace.read("spotlight.collision_pair"),
+                workspace.read("evidence.collision_pair"),
+                workspace.read("ltm.collision_material", {}),
+                workspace.read("state.competition_log", []),
+                workspace.read("state.grounding_unverified", []),
+                workspace.read("state.reentrant_coalitions", []),
+                heartbeat,
+            )
+            workspace.write("think.collision_anchors", collision_anchors)
             activation = {"retriever": retriever_active}
             for spec in capabilities_for_phase("broadcast"):
                 extra = (
@@ -263,6 +279,19 @@ class AdaptiveEngine:
 
             candidates = workspace.read("think.candidates") or []
             challenges = workspace.read("think.challenges") or []
+            post_anchors = build_post_broadcast_anchors(
+                workspace.read("think.dimension_coverage"), workspace.read("think.patterns"),
+            ) if candidates else []
+            if post_anchors:
+                completion, completion_usage = dispatcher.execute_transient(
+                    "challenger", contract("challenger_anchor_completion"), workspace,
+                    {"post_collision_anchors": post_anchors},
+                    phase_kind="challenger_anchor_completion",
+                )
+                spend(completion_usage)
+                challenges.extend(completion["challenges"])
+                collision_anchors.extend(post_anchors)
+                workspace.write("think.collision_anchors", collision_anchors)
             candidates, challenges = validate_topological_participation(
                 topological_items, workspace.read("ltm.collision_material", {}),
                 candidates, challenges,
@@ -270,6 +299,10 @@ class AdaptiveEngine:
             )
             workspace.write("think.candidates", candidates)
             workspace.write("think.challenges", challenges)
+            validate_anchor_participation(
+                collision_anchors, candidates, challenges,
+                workspace.read("think.generator_signal.topology_rejections", []),
+            )
             if heartbeat and any(
                 "heartbeat" in item.get("provenance", []) or "[heartbeat]" in item.get("attack", "")
                 for item in challenges
@@ -301,13 +334,43 @@ class AdaptiveEngine:
                     phase_kind="challenger_collision",
                 )
                 spend(challenger_usage)
-                collision = merge_collision(candidates, challenges, generator_pass, challenger_pass)
+                validate_anchor_responses(collision_anchors, challenges, generator_pass)
+                supplemental = list(challenger_pass.get("supplemental_attacks", []))
+                generator_spawns = list(generator_pass.get("spawns", []))
+                generator_closure: dict[str, Any] = {"concessions": [], "rebuttals": []}
+                challenger_closure: dict[str, Any] = {"attacks": []}
+                if supplemental:
+                    generator_closure, closure_usage = dispatcher.execute_transient(
+                        "generator", contract("generator_closure"), workspace,
+                        {"supplemental_attacks": supplemental}, phase_kind="generator_closure",
+                    )
+                    spend(closure_usage)
+                if generator_spawns:
+                    challenger_closure, closure_usage = dispatcher.execute_transient(
+                        "challenger", contract("challenger_closure"), workspace,
+                        {"generator_spawns": generator_spawns}, phase_kind="challenger_closure",
+                    )
+                    spend(closure_usage)
+                validate_collision_closure(
+                    supplemental, generator_closure, generator_spawns, challenger_closure,
+                )
+                generator_pass["concessions"].extend(generator_closure["concessions"])
+                generator_pass["rebuttals"].extend(generator_closure["rebuttals"])
+                challenger_pass["supplemental_attacks"].extend(challenger_closure["attacks"])
+                collision = merge_collision(
+                    candidates, challenges, generator_pass, challenger_pass, collision_anchors,
+                )
+                collision.log["closure"] = {
+                    "supplemental_attacks_answered": len(supplemental),
+                    "generator_spawns_challenged": len(generator_spawns),
+                    "bounded": True,
+                }
                 workspace.write("think.candidates", collision.candidates)
                 workspace.write("think.challenges", collision.challenges)
                 workspace.write("think.collision_log", collision.log)
                 workspace.write("signals.collision_intensity", collision.intensity)
                 productive = collision.productive_collision
-                if productive:
+                if productive or collision.log.get("structural_collisions"):
                     topology.add(CognitiveEdge("generator_challenger", "battlefield", "collision", tick, {
                         "intensity": collision.intensity, "productive_collision": productive,
                         "topological_effects": collision.log.get("topological_effects", []),

@@ -72,6 +72,7 @@ CAPABILITIES: dict[str, Capability] = {
          "evidence.selected", "evidence.collision_pair", "ltm.topological", "ltm.collision_material",
          "think.re_entry_signal",
          "think.dmn_injection", "think.dimension_map", "think.frame_assessment",
+         "think.collision_anchors",
          "meta.comparison_set", "state.core_self",
          "state.entropy", "state.competition_log", "state.prev_lateral_edges",
          "spotlight.speech_act_type"),
@@ -82,7 +83,8 @@ CAPABILITIES: dict[str, Capability] = {
         ("think.candidates", "spotlight.selected", "spotlight.peripheral", "spotlight.collision_pair",
          "evidence.selected", "evidence.peripheral", "ltm.topological", "ltm.collision_material",
          "state.grounding_unverified",
-         "think.frame_assessment", "state.core_self", "state.entropy", "state.prev_lateral_edges"),
+         "think.frame_assessment", "think.collision_anchors",
+         "state.core_self", "state.entropy", "state.prev_lateral_edges"),
         ("think.challenger_signal", "think.challenges"), "active+self_select",
     ),
     "pattern_detector": Capability(
@@ -105,6 +107,7 @@ CAPABILITIES: dict[str, Capability] = {
     "critic": Capability(
         "critic", "convergent", Pool.CORE,
         ("think.candidates", "think.challenges", "think.patterns", "think.collision_log",
+         "think.collision_anchors",
          "spotlight.selected", "spotlight.peripheral", "evidence.selected", "evidence.peripheral",
          "think.frame_assessment", "drift.signal", "causal.validation", "meta.comparison_set",
          "state.core_self", "state.entropy"),
@@ -113,6 +116,7 @@ CAPABILITIES: dict[str, Capability] = {
     "arbitrator": Capability(
         "arbitrator", "arbitrate", Pool.CORE,
         ("critic.scores", "think.candidates", "think.challenges", "think.collision_log",
+         "think.collision_anchors",
          "evidence.selected", "ltm.memories", "think.patterns", "think.frame_assessment",
          "think.structural_bypass", "arbitration.entropy_result", "causal.validation",
          "think.dimension_map", "think.dimension_coverage", "state.core_self", "state.entropy", "state.stm"),

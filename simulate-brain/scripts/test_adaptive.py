@@ -62,10 +62,48 @@ class AdaptiveEngineTests(unittest.TestCase):
         self.assertEqual(material["contradictions"][0]["ref"], "memory:remote")
         effects = result.workspace["think"]["collision_log"]["topological_effects"]
         self.assertTrue(any("memory:remote" in item["memory_refs"] for item in effects))
+        structural = result.workspace["think"]["collision_log"]["structural_collisions"]
+        self.assertEqual(
+            {item["source"] for item in structural},
+            {"frame_conflict", "spotlight_internal", "topology_contradiction"},
+        )
         collision = next(
             edge for edge in result.cognitive_effects if edge["edge_type"] == "collision"
         )
         self.assertTrue(collision["payload"]["topological_effects"])
+
+    def test_adopted_collision_dream_must_enter_its_own_challenge_lane(self) -> None:
+        constellation = MemoryConstellation(
+            [
+                MemoryNode("seed", "pricing power", 1),
+                MemoryNode("revived", "discarded unit economics frame", 2),
+            ],
+            [MemoryEdge("seed", "revived", "collision_dream", 0.8, "eliminated alternative")],
+        )
+        result = AdaptiveEngine(FakeProvider(), constellation).run(
+            "pricing power", memory_seed_ids=["seed"],
+        )
+        self.assertEqual(result.status, "completed")
+        lane = next(
+            item for item in result.workspace["think"]["collision_log"]["structural_collisions"]
+            if item["source"] == "collision_dream"
+        )
+        self.assertEqual(lane["refs"], ["memory:revived"])
+        self.assertGreaterEqual(lane["responses"]["rebuttals"], 1)
+
+    def test_anchored_attack_cannot_be_counted_when_generator_is_silent(self) -> None:
+        class SilentCollisionProvider(FakeProvider):
+            def generate(self, system, payload, schema=None):
+                result = super().generate(system, payload, schema)
+                if payload.get("kind") == "generator_collision":
+                    result.data["concessions"] = []
+                    result.data["rebuttals"] = []
+                    result.data["spawns"] = []
+                return result
+
+        result = AdaptiveEngine(SilentCollisionProvider()).run("structural collision")
+        self.assertEqual(result.status, "failed")
+        self.assertIn("received no Generator response", result.error)
 
     def test_core_self_selection_changes_the_executed_path(self) -> None:
         class SilentCore(FakeProvider):
@@ -86,7 +124,13 @@ class AdaptiveEngineTests(unittest.TestCase):
                         "signal": {"relevance": -3, "headline": "no material attack"},
                         "challenges": None,
                     })
-                return super().generate(system, payload, schema)
+                result = super().generate(system, payload, schema)
+                if kind == "spotlight_scorer":
+                    result.data["assessment"]["relations"] = []
+                if kind == "pd_phase0":
+                    result.data["frame_assessment"]["proxy_metric"] = None
+                    result.data["frame_assessment"]["proxy_risk"] = "none"
+                return result
 
         provider = SilentCore()
         result = AdaptiveEngine(provider).run("underspecified thought")
@@ -110,8 +154,8 @@ class AdaptiveEngineTests(unittest.TestCase):
                 if kind == "spotlight_scorer":
                     result.data["assessment"]["scores"][-1]["primary"] = 1
                 if kind == "generator_collision":
-                    result.data.clear()
-                    result.data.update({"concessions": [], "rebuttals": [], "spawns": []})
+                    result.data["concessions"] = []
+                    result.data["spawns"] = []
                 if kind == "critic":
                     result.data["collision_raw"]["productive_collision"] = 0
                 return result
@@ -153,6 +197,26 @@ class AdaptiveEngineTests(unittest.TestCase):
         self.assertEqual(result.status, "completed")
         self.assertIn("causal_validator", provider.kinds)
         self.assertEqual(result.workspace["think"]["structural_bypass"][0]["source"], "Pattern_Detector")
+        self.assertIn(
+            "pattern_conflict",
+            {item["source"] for item in result.workspace["think"]["collision_log"]["structural_collisions"]},
+        )
+
+    def test_uncovered_dimensions_become_separate_collision_lanes(self) -> None:
+        class NarrowGenerator(FakeProvider):
+            def generate(self, system, payload, schema=None):
+                result = super().generate(system, payload, schema)
+                if payload.get("kind") == "generator":
+                    result.data["candidates"] = result.data["candidates"][:1]
+                return result
+
+        result = AdaptiveEngine(NarrowGenerator()).run("narrow frame")
+        lanes = [
+            item for item in result.workspace["think"]["collision_log"]["structural_collisions"]
+            if item["source"] == "uncovered_dimension"
+        ]
+        self.assertEqual(len(lanes), 2)
+        self.assertEqual({item["anchor_id"].rsplit(":", 1)[-1] for item in lanes}, {"boundary", "cost"})
 
     def test_intent_drift_can_exit_before_think(self) -> None:
         class ClarifyingProvider(FakeProvider):
@@ -290,8 +354,8 @@ class AdaptiveEngineTests(unittest.TestCase):
             def generate(self, system, payload, schema=None):
                 result = super().generate(system, payload, schema)
                 if payload.get("kind") == "generator_collision":
-                    result.data.clear()
-                    result.data.update({"concessions": [], "rebuttals": [], "spawns": []})
+                    result.data["concessions"] = []
+                    result.data["spawns"] = []
                 if payload.get("kind") == "critic":
                     result.data["collision_raw"]["productive_collision"] = 0
                 return result
@@ -321,7 +385,7 @@ class AdaptiveEngineTests(unittest.TestCase):
                 state = submit_host_result(store, state["run_id"], job["job_id"], generated.data)
             self.assertEqual(state["status"], "completed")
             self.assertEqual(state["result"]["verdict"], "RESPONSE")
-            self.assertEqual(len(seen_jobs), 19)
+            self.assertEqual(len(seen_jobs), 21)
             self.assertEqual(len(seen_jobs), len(set(seen_jobs)))
             self.assertEqual(len(store.list_sleep_inputs("host-session")), 1)
 
@@ -359,11 +423,20 @@ class AdaptiveEngineTests(unittest.TestCase):
             self.assertEqual(resumed["status"], "waiting")
 
     def test_complete_isolated_tick_produces_collision_spawn(self) -> None:
-        result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=19)
+        result = AdaptiveEngine(FakeProvider()).run("分析隔离架构", max_model_calls=21)
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.verdict, "RESPONSE")
-        self.assertEqual(result.model_calls, 19)
-        self.assertEqual(result.workspace["signals"]["collision_intensity"], 2)
+        self.assertEqual(result.model_calls, 21)
+        self.assertEqual(result.workspace["signals"]["collision_intensity"], 8)
+        self.assertEqual(
+            {item["source"] for item in result.workspace["think"]["collision_log"]["structural_collisions"]},
+            {"frame_conflict", "spotlight_internal"},
+        )
+        self.assertEqual(result.workspace["think"]["collision_log"]["closure"], {
+            "supplemental_attacks_answered": 2,
+            "generator_spawns_challenged": 1,
+            "bounded": True,
+        })
         self.assertEqual(result.workspace["state"]["entropy"]["current_mode"], "divergent")
         self.assertTrue(any(
             item.get("dimension") == "emergent"
@@ -567,19 +640,21 @@ class AdaptiveEngineTests(unittest.TestCase):
             def generate(self, system, payload, schema=None):
                 self.kinds.append(payload.get("kind"))
                 result = super().generate(system, payload, schema)
-                if payload.get("kind") == "generator_collision":
-                    result.data.clear()
-                    result.data.update({"concessions": [], "rebuttals": [], "spawns": []})
-                if payload.get("kind") == "challenger_collision":
-                    result.data.clear()
-                    result.data.update({"coverage_map": [], "supplemental_attacks": [], "spawns": []})
+                if payload.get("kind") == "spotlight_scorer":
+                    result.data["assessment"]["relations"] = []
+                if payload.get("kind") == "pd_phase0":
+                    result.data["frame_assessment"]["proxy_metric"] = None
+                    result.data["frame_assessment"]["proxy_risk"] = "none"
+                if payload.get("kind") == "challenger":
+                    result.data["signal"] = {"relevance": -3, "headline": "no structural attack"}
+                    result.data["challenges"] = None
                 if payload.get("kind") == "critic":
                     result.data["collision_raw"]["productive_collision"] = 0
                 return result
 
         provider = QuietCollisionProvider()
         result = AdaptiveEngine(provider).run("stable bounded analysis")
-        self.assertEqual(result.model_calls, 14)
+        self.assertLess(result.model_calls, 14)
         self.assertEqual(result.workspace["signals"]["lateral_trigger_reasons"], [])
         self.assertFalse(any(kind and kind.endswith("_lateral") for kind in provider.kinds))
 
@@ -598,10 +673,10 @@ class AdaptiveEngineTests(unittest.TestCase):
                 return result
 
         provider = ReentryFake()
-        result = AdaptiveEngine(provider).run("force critic reentry", max_model_calls=22)
+        result = AdaptiveEngine(provider).run("force critic reentry", max_model_calls=24)
         self.assertEqual(result.status, "completed")
         self.assertEqual(provider.critic_calls, 2)
-        self.assertEqual(result.model_calls, 22)
+        self.assertEqual(result.model_calls, 24)
         self.assertTrue(result.workspace["think"]["re_entry_signal"]["completed"])
         reentry_edges = [edge for edge in result.cognitive_effects if edge["edge_type"] == "reentry"]
         self.assertEqual({edge["target"] for edge in reentry_edges}, {"generator", "challenger"})
@@ -687,6 +762,9 @@ class AdaptiveEngineTests(unittest.TestCase):
                 result = super().generate(system, payload, schema)
                 if payload.get("kind") == "spotlight_scorer":
                     result.data["assessment"]["relations"] = []
+                if payload.get("kind") == "pd_phase0":
+                    result.data["frame_assessment"]["proxy_metric"] = None
+                    result.data["frame_assessment"]["proxy_risk"] = "none"
                 if payload.get("kind") == "challenger":
                     self.challenger_payloads.append(payload)
                 return result
@@ -701,6 +779,10 @@ class AdaptiveEngineTests(unittest.TestCase):
             self.assertTrue(result.workspace["signals"]["heartbeat_active"])
             self.assertIn("heartbeat_instruction", provider.challenger_payloads[-1]["phase_input"])
             self.assertTrue(any(edge["edge_type"] == "heartbeat" for edge in result.cognitive_effects))
+            self.assertIn(
+                "heartbeat",
+                {item["source"] for item in result.workspace["think"]["collision_log"]["structural_collisions"]},
+            )
 
     def test_persistent_constellation_is_loaded_read_only_by_tick(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

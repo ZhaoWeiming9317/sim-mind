@@ -208,6 +208,9 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "instruction to fabricate a candidate. Treat prior lateral edges targeting Generator as peer requests. "
             "Use think.frame_assessment to optimize for decision_objective rather than proxy_metric. When proxy_risk "
             "is medium or high, include a candidate from an alternative frame instead of deepening only the dominant frame. "
+            "Treat think.collision_anchors as independent structural tensions, not extra parameters. For every anchor "
+            "whose required_role is generator, either produce a materially responsive candidate and include the exact "
+            "collision_anchor:<anchor_id> tag in provenance, or use the existing explicit topology rejection path. "
             "For each ltm.collision_material resurrection, either create a candidate whose topology_refs contains "
             "its exact ref or explicitly reject it in topology_rejections. REM_dream and diversity probes are optional "
             "inspiration; cite their exact memory:<id> ref only when they materially shape a candidate."
@@ -243,14 +246,17 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "think.frame_assessment. When proxy_risk is medium or high, issue at least one severity=high attack "
             "against a candidate that optimizes the proxy instead of the decision_objective; name the target exactly. "
             "Each ltm.collision_material contradiction is mandatory adversarial material: use its exact ref in "
-            "topology_refs on a severity=high challenge against the most relevant candidate."
+            "topology_refs on a severity=high challenge against the most relevant candidate. Treat every "
+            "think.collision_anchors item whose required_role is challenger as a separate attack lane: create a "
+            "specific high-severity challenge carrying the exact collision_anchor:<anchor_id> provenance tag. "
+            "If a collision_dream anchor was adopted by a candidate, challenge that resurrection in its own lane."
         ),
         schema=_object({
             "signal": _object({
                 "relevance": {"type": "integer", "enum": [-3, 3]}, "headline": {"type": "string"},
             }, ["relevance", "headline"]),
             "challenges": {"anyOf": [{
-                "type": "array", "minItems": 1, "maxItems": 2, "items": _object({
+                "type": "array", "minItems": 1, "items": _object({
                     "headline": {"type": "string"}, "target": {"type": "string"},
                     "severity": {"type": "string", "enum": ["high", "medium", "low"]},
                     "attack": {"type": "string"}, "provenance": STRING_ARRAY,
@@ -440,7 +446,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "You are Generator in Collision Round. Inspect each Challenger attack. Concede with a specific "
             "correction, rebut, or emit a genuinely attack-triggered spawn. triggered_by must exactly equal the "
             "attack field that caused the spawn. parent_refs must name the attacked candidate title and any exact "
-            "memory refs carried by that candidate or attack. Do not arbitrate."
+            "memory refs carried by that candidate or attack. Every attack carrying a collision_anchor tag requires "
+            "at least one explicit concession, rebuttal, or spawn; silence is invalid. Do not arbitrate."
         ),
         schema=_object({
             "concessions": {"type": "array", "items": _object({
@@ -463,7 +470,8 @@ CONTRACTS: dict[str, CapabilityContract] = {
             "You are Challenger in Collision Round. Check coverage of every Generator candidate and add only "
             "new destructive attacks or attack spawns. A spawn triggered_by must exactly equal its Generator "
             "candidate title; parent_refs must include that title and any exact memory refs it carries. Do not "
-            "repair candidates or arbitrate."
+            "repair candidates or arbitrate. Treat independently tagged collision anchors as separate lanes when "
+            "checking coverage; do not collapse different sources merely because they target the same candidate."
         ),
         schema=_object({
             "coverage_map": {"type": "array", "items": _object({
@@ -480,6 +488,54 @@ CONTRACTS: dict[str, CapabilityContract] = {
             }, ["text", "triggered_by", "parent_refs"])},
         }, ["coverage_map", "supplemental_attacks", "spawns"]),
         output_map={"coverage_map": "", "supplemental_attacks": "", "spawns": ""},
+    ),
+    "generator_closure": CapabilityContract(
+        prompt=(
+            "You are Generator in the single bounded Collision Closure. Respond exactly once to every newly "
+            "introduced supplemental attack by conceding with a specific correction or rebutting it. You may not "
+            "create candidates, spawns, lateral signals, or a verdict. target_attack must exactly equal the attack text."
+        ),
+        schema=_object({
+            "concessions": {"type": "array", "items": _object({
+                "target_attack": {"type": "string"},
+                "withdrawn_candidate": {"type": ["string", "null"]},
+                "specific_correction": {"type": ["string", "null"]},
+            }, ["target_attack", "withdrawn_candidate", "specific_correction"])},
+            "rebuttals": {"type": "array", "items": _object({
+                "target_attack": {"type": "string"}, "rebuttal": {"type": "string"},
+            }, ["target_attack", "rebuttal"])},
+        }, ["concessions", "rebuttals"]),
+        output_map={"concessions": "", "rebuttals": ""},
+    ),
+    "challenger_closure": CapabilityContract(
+        prompt=(
+            "You are Challenger in the single bounded Collision Closure. Produce exactly one destructive attack "
+            "against every new Generator collision spawn. target_candidate must exactly equal the spawn text. "
+            "You may not repair, create another spawn, send lateral signals, or arbitrate."
+        ),
+        schema=_object({
+            "attacks": {"type": "array", "items": _object({
+                "text": {"type": "string"}, "severity": {"type": "string", "enum": ["high", "low"]},
+                "target_candidate": {"type": "string"},
+            }, ["text", "severity", "target_candidate"])},
+        }, ["attacks"]),
+        output_map={"attacks": ""},
+    ),
+    "challenger_anchor_completion": CapabilityContract(
+        prompt=(
+            "You are Challenger completing newly discovered structural collision lanes after Round 1. Produce "
+            "one specific high-severity challenge for every supplied post_collision_anchor. target must exactly "
+            "equal a current Generator candidate title and provenance must contain the exact "
+            "collision_anchor:<anchor_id> tag. Do not revise, repair, spawn, or arbitrate."
+        ),
+        schema=_object({
+            "challenges": {"type": "array", "items": _object({
+                "headline": {"type": "string"}, "target": {"type": "string"},
+                "severity": {"type": "string", "enum": ["high"]}, "attack": {"type": "string"},
+                "provenance": STRING_ARRAY, "topology_refs": STRING_ARRAY,
+            }, ["headline", "target", "severity", "attack", "provenance", "topology_refs"])},
+        }, ["challenges"]),
+        output_map={"challenges": ""},
     ),
     "generator_lateral": CapabilityContract(
         prompt=(

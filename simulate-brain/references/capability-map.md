@@ -15,6 +15,8 @@ Reimplement the prototype without collapsing its cognitive mechanisms. Simplify 
 | Attention competition | Selected, peripheral, and discarded representations have different precision and lifecycles | Preserve Cowan capacity buckets and peripheral directed-retrieval cues |
 | Evidence competition | Retrieved items are independently scored for current-focus relevance and direct contradiction with STM | Use an isolated Evidence Scorer, then deterministic capacity buckets and evidence-vs-belief collision routing |
 | Generator/Challenger collision | Generator and Challenger remain isolated roles with explicit adversarial exchange | Generate candidates first, let isolated Challenger target their public structured content, then exchange only complete outputs in Collision Round |
+| Structural collision sources | Collision quantity comes from independent tensions, never repeated calls or a larger arbitrary budget | Project frame/proxy conflict, Spotlight conflict, evidence-vs-belief, topology contradiction/resurrection, unresolved tension, grounding failure, re-entry, heartbeat, uncovered dimensions, and high-confidence PD patterns into stable collision-anchor lanes; require role consumption and an explicit Generator response |
+| Collision closure | New attacks and spawns created during collision must meet the opposite role once | Run one bounded closure: Generator answers supplemental attacks and Challenger attacks Generator spawns; closure cannot create another generation |
 | Emergent spawn | A collision may create a candidate not reducible to either initial side | Preserve collision spawns, provenance, concession verification, and orphan carry-forward |
 | Pattern Detector phases | Problem framing, dimensions, observed patterns, coverage, and fusion are different operations | Phase 0 audits objective/proxy substitution before mapping dimensions; preserve semantic Round 1 and Fusion calls; compute Phase 1.5 mechanically |
 | Critic independence | Critic selects its own comparison set and provides diagnostic scores, not the final decision | Pass full battlefield artifacts within capacity; keep scoring separate from arbitration |
@@ -70,6 +72,7 @@ These changes preserve behavior while reducing code complexity:
 - Skip the full tick for simple requests through Pre-Tick Gate.
 - Let Dynamic roles self-select out after the low-cost signal stage.
 - Skip collision when Generator or Challenger returns null.
+- Do not count an anchored attack as a collision unless Generator explicitly concedes, rebuts, or spawns from that exact attack.
 - Trigger Causal Validator only from causal PD signals.
 - Trigger Critic re-entry at most once.
 - Trigger DMN only in convergent mode.

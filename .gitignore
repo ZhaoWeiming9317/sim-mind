@@ -1,3 +1,5 @@
 .opencode/
 .DS_Store
 .sim_mem/
+.playwright-mcp/
+docs/

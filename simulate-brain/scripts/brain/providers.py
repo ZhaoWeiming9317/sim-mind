@@ -114,6 +114,11 @@ class FakeProvider:
                 "contradicted_stm_index": None,
             } for index, _ in enumerate(raw)]}
         elif kind in {"generator", "generator_reentry"}:
+            anchors = workspace.get("think", {}).get("collision_anchors", [])
+            generator_anchor_tags = [
+                f"collision_anchor:{item.get('anchor_id', '')}"
+                for item in anchors if item.get("required_role") == "generator"
+            ]
             topology_refs = [
                 f"memory:{item.get('memory_id', '')}"
                 for item in workspace.get("ltm", {}).get("topological", []) if item.get("memory_id")
@@ -123,27 +128,53 @@ class FakeProvider:
             }, "candidates": [
                 {"title": "typed workspace", "summary": "isolate context by schema", "dimension": "structure", "provenance": ["spotlight"], "topology_refs": []},
                 {"title": "dynamic activation", "summary": "activate capability on demand", "dimension": "cost", "provenance": ["dimension_map"], "topology_refs": []},
-                {"title": "topology probe", "summary": "inject remote graph neighbor", "dimension": "boundary", "provenance": ["ltm.topological"], "topology_refs": topology_refs},
+                {"title": "topology probe", "summary": "inject remote graph neighbor", "dimension": "boundary", "provenance": ["ltm.topological", *generator_anchor_tags], "topology_refs": topology_refs},
             ]}
         elif kind in {"challenger", "challenger_reentry"}:
-            candidates = workspace.get("think", {}).get("candidates", [])
+            candidates = workspace.get("think", {}).get("candidates") or []
             target = candidates[0]["title"] if candidates else "missing candidate"
             heartbeat = payload.get("phase_input", {}).get("heartbeat_instruction")
             grounding_feedback = workspace.get("state", {}).get("grounding_unverified", [])
-            data = {"signal": {"relevance": 3, "headline": "material boundary attack"}, "challenges": [{
-                "headline": "heartbeat premise attack" if heartbeat else "schema may overconstrain",
-                "target": target, "severity": "high",
-                "attack": "[heartbeat] hidden boundary may fail" if heartbeat else "fixed schemas can suppress novelty",
-                "provenance": (
-                    ["heartbeat"] if heartbeat else
-                    ["grounding_feedback"] if grounding_feedback else ["candidate"]
-                ),
-                "topology_refs": [
-                    item.get("ref", "")
-                    for item in workspace.get("ltm", {}).get("collision_material", {}).get("contradictions", [])
-                    if item.get("ref")
-                ],
-            }]}
+            anchors = workspace.get("think", {}).get("collision_anchors", [])
+            adopted_tags = {
+                value for item in candidates for value in item.get("provenance", [])
+                if str(value).startswith("collision_anchor:")
+            }
+            lanes = [
+                item for item in anchors
+                if item.get("required_role") == "challenger"
+                or f"collision_anchor:{item.get('anchor_id', '')}" in adopted_tags
+            ]
+            challenges = []
+            for index, anchor in enumerate(lanes):
+                tag = f"collision_anchor:{anchor.get('anchor_id', '')}"
+                challenges.append({
+                    "headline": f"{anchor.get('source', 'structural')} lane",
+                    "target": target, "severity": "high",
+                    "attack": f"{anchor.get('source', 'structural')} tension {index} remains unresolved",
+                    "provenance": [anchor.get("source", "structural"), tag],
+                    "topology_refs": [
+                        ref for ref in anchor.get("refs", []) if str(ref).startswith("memory:")
+                    ],
+                })
+            if heartbeat:
+                challenges.append({
+                    "headline": "heartbeat premise attack", "target": target, "severity": "high",
+                    "attack": "[heartbeat] hidden boundary may fail", "provenance": ["heartbeat"],
+                    "topology_refs": [],
+                })
+            if not challenges:
+                challenges = [{
+                    "headline": "heartbeat premise attack" if heartbeat else "schema may overconstrain",
+                    "target": target, "severity": "high",
+                    "attack": "[heartbeat] hidden boundary may fail" if heartbeat else "fixed schemas can suppress novelty",
+                    "provenance": (
+                        ["heartbeat"] if heartbeat else
+                        ["grounding_feedback"] if grounding_feedback else ["candidate"]
+                    ),
+                    "topology_refs": [],
+                }]
+            data = {"signal": {"relevance": 3, "headline": "material boundary attack"}, "challenges": challenges}
         elif kind == "pattern_detector":
             top_down = payload.get("phase_input", {}).get("top_down_override")
             signals = ([{
@@ -170,15 +201,55 @@ class FakeProvider:
                 }],
             }}
         elif kind == "generator_collision":
+            attacks = payload.get("phase_input", {}).get("challenger_attacks", [])
             data = {"concessions": [], "rebuttals": [{
-                "target_attack": "fixed schemas can suppress novelty",
-                "rebuttal": "schemas constrain exchange, not private search",
-            }], "spawns": [{
-                "text": "elastic typed boundary", "triggered_by": "fixed schemas can suppress novelty",
-                "parent_refs": ["typed workspace"],
-            }]}
+                "target_attack": item.get("attack", ""),
+                "rebuttal": f"response to {item.get('headline', 'attack')}",
+            } for item in attacks], "spawns": ([{
+                "text": "elastic typed boundary", "triggered_by": attacks[0].get("attack", ""),
+                "parent_refs": [attacks[0].get("target", ""), *attacks[0].get("topology_refs", [])],
+            }] if attacks else [])}
         elif kind == "challenger_collision":
-            data = {"coverage_map": [], "supplemental_attacks": [], "spawns": []}
+            candidates = payload.get("phase_input", {}).get("generator_candidates", [])
+            attacks = payload.get("phase_input", {}).get("own_attacks", [])
+            attacked = {item.get("target", "") for item in attacks}
+            data = {"coverage_map": [{
+                "candidate": item.get("title", ""),
+                "covered": item.get("title", "") in attacked,
+                "covering_attack": next((
+                    attack.get("attack") for attack in attacks
+                    if attack.get("target") == item.get("title")
+                ), None),
+            } for item in candidates], "supplemental_attacks": [{
+                "text": f"uncovered boundary in {item.get('title', '')}", "severity": "high",
+                "target_candidate": item.get("title", ""),
+            } for item in candidates if item.get("title", "") not in attacked], "spawns": []}
+        elif kind == "generator_closure":
+            attacks = payload.get("phase_input", {}).get("supplemental_attacks", [])
+            data = {"concessions": [], "rebuttals": [{
+                "target_attack": item.get("text", ""),
+                "rebuttal": f"closed response to {item.get('target_candidate', 'candidate')}",
+            } for item in attacks]}
+        elif kind == "challenger_closure":
+            spawns = payload.get("phase_input", {}).get("generator_spawns", [])
+            data = {"attacks": [{
+                "text": f"closure attack on {item.get('text', '')}", "severity": "high",
+                "target_candidate": item.get("text", ""),
+            } for item in spawns]}
+        elif kind == "challenger_anchor_completion":
+            anchors = payload.get("phase_input", {}).get("post_collision_anchors", [])
+            candidates = workspace.get("think", {}).get("candidates") or []
+            target = candidates[0].get("title", "") if candidates else ""
+            data = {"challenges": [{
+                "headline": f"{item.get('source', 'structural')} completion",
+                "target": target, "severity": "high",
+                "attack": f"{item.get('source', 'structural')} exposes an unresolved boundary",
+                "provenance": [
+                    item.get("source", "structural"),
+                    f"collision_anchor:{item.get('anchor_id', '')}",
+                ],
+                "topology_refs": [],
+            } for item in anchors]}
         elif kind == "generator_lateral":
             data = {"revised_candidates": None, "lateral_signal": {
                 "target": "pattern_detector", "message": "inspect elastic boundary pattern", "urgency": "high",

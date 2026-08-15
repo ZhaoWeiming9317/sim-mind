@@ -32,6 +32,7 @@ def merge_collision(
     challenges: list[dict[str, Any]],
     generator_pass: dict[str, Any],
     challenger_pass: dict[str, Any],
+    collision_anchors: list[dict[str, Any]] | None = None,
 ) -> CollisionResult:
     concessions = deepcopy(generator_pass.get("concessions", []))
     generator_spawns = deepcopy(generator_pass.get("spawns", []))
@@ -126,6 +127,38 @@ def merge_collision(
                     "item": response.get("target_attack", ""),
                     "memory_refs": memory_refs,
                 })
+    structural_collisions = []
+    for anchor in collision_anchors or []:
+        tag = f"collision_anchor:{anchor.get('anchor_id', '')}"
+        lane_challenges = [
+            item for item in challenges if tag in item.get("provenance", [])
+        ]
+        lane_candidates = [
+            item for item in candidates if tag in item.get("provenance", [])
+        ]
+        attacks = {str(item.get("attack", "")) for item in lane_challenges}
+        concessions_for_lane = [
+            item for item in concessions if str(item.get("target_attack", "")) in attacks
+        ]
+        rebuttals_for_lane = [
+            item for item in rebuttals if str(item.get("target_attack", "")) in attacks
+        ]
+        spawns_for_lane = [
+            item for item in generator_spawns if str(item.get("triggered_by", "")) in attacks
+        ]
+        if lane_challenges and (concessions_for_lane or rebuttals_for_lane or spawns_for_lane):
+            structural_collisions.append({
+                "anchor_id": anchor.get("anchor_id", ""),
+                "source": anchor.get("source", ""),
+                "candidate_count": len(lane_candidates),
+                "challenge_count": len(lane_challenges),
+                "responses": {
+                    "concessions": len(concessions_for_lane),
+                    "rebuttals": len(rebuttals_for_lane),
+                    "spawns": len(spawns_for_lane),
+                },
+                "refs": list(anchor.get("refs", [])),
+            })
     intensity = len(concessions) + len(rebuttals) + len(supplemental) + len(all_spawns)
     productive = productive_concessions + len(all_spawns)
     log = {
@@ -134,5 +167,6 @@ def merge_collision(
         "coverage_map": deepcopy(challenger_pass.get("coverage_map", [])),
         "concession_verifications": verifications,
         "topological_effects": topological_effects,
+        "structural_collisions": structural_collisions,
     }
     return CollisionResult(effective, strengthened, log, intensity, productive)
